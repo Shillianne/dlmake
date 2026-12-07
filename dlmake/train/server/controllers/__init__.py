@@ -1,2 +1,2 @@
-from .stats import router as stat_router
-from .benchmark_controller import router as benchmark_router
+from .internal import router as internal_router
+from .user_facing import router as user_router

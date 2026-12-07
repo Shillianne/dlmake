@@ -265,26 +265,27 @@ class SaveOptions:
 
 class Logger:
     def __init__(self, filename: str, new: bool = True):
-        self.testing = int(os.environ.get("DLMAKE_TESTING", -1)) != -1
         self.filename = filename
-        if new and not self.testing:
+        if new:
             with open(filename, "w") as _:
                 pass
 
     def log(self, msg: str):
-        if not self.testing:
-            with open(self.filename, "a") as f:
-                f.write(msg + "\n")
+        with open(self.filename, "a") as f:
+            f.write(msg + "\n")
         print(msg)
 
     def warn(self, msg: str):
-        if not self.testing:
-            with open(self.filename, "a") as f:
-                f.write("Warning: " + msg + "\n")
+        with open(self.filename, "a") as f:
+            f.write("Warning: " + msg + "\n")
         print("\033[93m" + "Warning: " + msg + "\033[0m")
 
     def error(self, msg: str):
-        if not self.testing:
-            with open(self.filename, "a") as f:
-                f.write("Warning: " + msg + "\n")
+        with open(self.filename, "a") as f:
+            f.write("Warning: " + msg + "\n")
         print("\033[91m" + "Error: " + msg + "\033[0m")
+
+
+def to_hashable(config: dict):
+    t = [to_hashable(v) if isinstance(v, dict) else (k, v) for k, v in config.items()]
+    return tuple(t)

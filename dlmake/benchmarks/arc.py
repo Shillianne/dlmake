@@ -33,8 +33,7 @@ class ARCEasy(Benchmark):
             self.dataset = DatasetDict.load_from_disk(self.savepath)["test"]
         else:
             dataset = load_dataset("allenai/ai2_arc", "ARC-Easy")
-            if int(os.environ.get("DLMAKE_TESTING", -1)) == -1:
-                dataset.save_to_disk(self.savepath)
+            dataset.save_to_disk(self.savepath)
             self.dataset = dataset["test"]
 
     def __iter__(self):
@@ -133,8 +132,7 @@ class ARCChallenge(Benchmark):
             self.dataset = DatasetDict.load_from_disk(self.savepath)["test"]
         else:
             dataset = load_dataset("allenai/ai2_arc", "ARC-Challenge")
-            if int(os.environ.get("DLMAKE_TESTING", -1)) == -1:
-                dataset.save_to_disk(self.savepath)
+            dataset.save_to_disk(self.savepath)
             self.dataset = dataset["test"]
 
     def __iter__(self):

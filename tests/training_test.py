@@ -6,6 +6,8 @@ import os
 
 
 class MockDataloader(OnlineDataLoader):
+    total_tokens = 100_000_000
+
     def __init__(
         self,
         config: Config,
@@ -24,6 +26,7 @@ class MockDataloader(OnlineDataLoader):
             world_size,
         )
         self.batch_accum = config.training.tokens_per_epoch // (config.batch_size * config.ctx_size * world_size)
+        self.ctx = config.ctx_size
         self.i = 0
 
     def reset(self):
@@ -50,52 +53,48 @@ class MockDataloader(OnlineDataLoader):
 class TrainingTest(unittest.TestCase):
     
     def test_train_no_loop_no_server(self):
-        os.environ["DLMAKE_TESTING"] = "1"
         trainer = Trainer(
             model=BaseTransformer,
             dataloader=MockDataloader,
             config_path="tests/configs/training_no_looping_no_server.yaml",
             datapath="",
-            savepath="",
+            savepath="train",
             benchmarks=[],
             device=("cuda" if torch.cuda.is_available() else "cpu"),
         )
         trainer.train()
 
     def test_train_loop_no_server(self):
-        os.environ["DLMAKE_TESTING"] = "1"
         trainer = Trainer(
             model=BaseTransformer,
             dataloader=MockDataloader,
             config_path="tests/configs/training_looping_no_server.yaml",
             datapath="",
-            savepath="",
+            savepath="train",
             benchmarks=[],
             device=("cuda" if torch.cuda.is_available() else "cpu"),
         )
         trainer.train()
 
     def test_train_no_loop_server(self):
-        os.environ["DLMAKE_TESTING"] = "1"
         trainer = Trainer(
             model=BaseTransformer,
             dataloader=MockDataloader,
             config_path="tests/configs/training_no_looping_server.yaml",
             datapath="",
-            savepath="",
+            savepath="train",
             benchmarks=[],
             device=("cuda" if torch.cuda.is_available() else "cpu"),
         )
         trainer.train()
 
     def test_train_loop_server(self):
-        os.environ["DLMAKE_TESTING"] = "1"
         trainer = Trainer(
             model=BaseTransformer,
             dataloader=MockDataloader,
             config_path="tests/configs/training_looping_server.yaml",
             datapath="",
-            savepath="",
+            savepath="train",
             benchmarks=[],
             device=("cuda" if torch.cuda.is_available() else "cpu"),
         )

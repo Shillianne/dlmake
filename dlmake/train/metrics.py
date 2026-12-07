@@ -16,6 +16,8 @@ class MetricsSuite(nn.Module):
     def __init__(self, config: Config):
         super(MetricsSuite, self).__init__()
 
+        self.batch = config.batch_size
+        self.ctx = config.ctx_size
         if config.training.logging.metrics.precision:
             self.precision = Precision(task="multiclass", num_classes=config.vocab_size, average="micro")
         else:
@@ -70,7 +72,7 @@ class MetricsSuite(nn.Module):
             res = self.specificity(preds, target)
             metrics[f"{split}_specificity"] = res.item()
         if self.perplexity:
-            res = self.perplexity(preds, target)
+            res = self.perplexity(preds.view(self.batch, self.ctx, -1), target.view(self.batch, self.ctx))
             metrics[f"{split}_perplexity"] = res.item()
         if self.ce:
             res = self.ce(preds, target)

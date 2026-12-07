@@ -76,7 +76,6 @@ class ExampleDataloader(OnlineDataLoader):
 
 
 if __name__ == "__main__":
-    os.environ["DLMAKE_TESTING"] = "1"  # Since the dataloader doesn't use any real dataset, we use a testing flag to avoid errors
     trainer = Trainer(
         model=GPT2,
         dataloader=ExampleDataloader,

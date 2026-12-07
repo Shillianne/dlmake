@@ -34,3 +34,6 @@ Issues = "https://github.com/Shillianne/dlmake/issues"
 server = [
 	"fastapi[standard]>=0.162.0",
 ]
+
+[project.scripts]
+dlmake = "dlmake.cli:dlmake_cli"
