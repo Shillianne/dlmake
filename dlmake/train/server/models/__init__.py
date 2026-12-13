@@ -8,5 +8,6 @@ from .response_models import (
     IntegerResponseModel,
     StateResponseModel,
     EpochResponseModel,
+    EpochWithBenchmarkResponseModel,
     SystemResponseModel,
 )

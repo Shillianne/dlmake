@@ -10,7 +10,15 @@
   - Body: `{"status": "ok" }`
   - Explanation: The server is functioning correctly.
 
-### GET `/run/{run_id}/state`: Returns the state of the training run
+### GET `/runs`: Lists the existing runs and their status
+
+**Response format**
+
+- HTTP status code 200
+
+Returns a list for all existing training runs, no matter their present status. The information each item in the list contains is explained in more detail in the documentation for the `/run/{run_id}` endpoint.
+
+### GET `/run/{run_id}`: Returns the state of the training run
 
 **Response format**
 
@@ -20,20 +28,24 @@ Returns a json with the following information:
 
 ```json
 {
-    "crashed": bool,
-    "stopped": bool,
-    "loaded": bool,
-    "finished": bool,
+    "run_id": str,
+    "created": float,
+    "state"": {
+        "crashed": bool,
+        "stopped": bool,
+        "loaded": bool,
+        "finished": bool
+    }
 }
 ```
 
-If the model ran out of memory during initialization or training, `crashed` will be true. If the model was interrupted during training `stopped` will be true. If the model loaded and is actively training, `loaded` will be true. If the model ended training, `finished` will be true. Under all other circumstances the variables will be false.
+Where `created` will be time the training run was initiated, `run_id` is the id of the training run and `state` will be the status the run is at. If the model ran out of memory during initialization or training, `crashed` will be true. If the model was interrupted during training `stopped` will be true. If the model loaded and is actively training, `loaded` will be true. If the model ended training, `finished` will be true. Under all other circumstances the variables will be false.
 
 - HTTP status code 404
 
 If the provided run isn't found.
 
-### GET `/run/{run_id}`: Returns the first available epoch data
+### GET `/run/{run_id}/progress`: Returns the first available epoch data
 
 This endpoint returns information for the metrics and benchmarks obtained in each epoch. The first request to this endpoint after a training run start will return the information for the first epoch, and subsequent calls will return the information for the following epochs, independently of the rate of training of the model.
 
@@ -79,10 +91,11 @@ Almost all metrics are determined by the split they act upon. All metrics that h
 | top10_acc | test, val | The model's token accuracy considering the 10 most likely tokens. These fields may not be present if no test or validation split was selected. |
 | top50_acc | test, val | The model's token accuracy considering the 50 most likely tokens. These fields may not be present if no test or validation split was selected. |
 | seqlen_loss | test, val | The sequence length loss of the model measuring how loss changes accross different context lengths. It's represented as an object with subfields assigned to each of the smaller context lengths and their associated losses. It may not be present if the metric wasn't chosen in the configuration. |
+| loop_exit_probs | train | The model's unnormalized exit probabilities for each loop and token. It's represented as a list of lists originating from a tensor of shape `(num_loops, batch_size, context_size, 1)`, where each token of each batch is asignned an exit probability for its loop |
 
 
 Benchmarks:
-Benchmarks are run independently of splits, and are only done is the appropiate setting is enabled in the configuration.
+Benchmarks are run independently of splits, and are only done if the appropiate setting is enabled in the configuration. Each benchmark has two fields: `acc` and `acc_norm`, for the accuracy and normalized accuracy respectively, and each is a floating point value.
 
 
 | Field | Description |
@@ -108,11 +121,11 @@ Response given when a request is made before the training run updates the latest
 
 ### GET `/run/{run_id}/history?since={epoch}`: Gets the information from all epochs since the specified one
 
-Returns the information from all epochs since the one given until the latest one. This updates the epoch a client would receive requesting at `/run/{run_id}`. For example, suppose the latest epoch information requested at `/run/{run_id}` was the one for epoch 2 and the training run is at epoch 10. If a client requests the history from epoch 2 onwards, it would receive information from epochs 3 to 10, and the next time the client requests at `/run/{run_id}`, it would receive information for epoch 11 if it's available.
+Returns the information from all epochs since the one given until the latest one. This updates the epoch a client would receive requesting at `/run/{run_id}/progress`. For example, suppose the latest epoch information requested at `/run/{run_id}/progress` was the one for epoch 2 and the training run is at epoch 10. If a client requests the history from epoch 2 onwards, it would receive information from epochs 3 to 10, and the next time the client requests at `/run/{run_id}/progress`, it would receive information for epoch 11 if it's available.
 
 - HTTP status code 200
 
-Returns a list with each epoch's information. Refer to the response from `/run/{run_id}` for the information an epoch contains.
+Returns a list with each epoch's information. Refer to the response from `/run/{run_id}/progress` for the information an epoch contains.
 
 - HTTP status code 404
 

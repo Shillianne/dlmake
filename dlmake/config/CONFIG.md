@@ -87,6 +87,7 @@
 | calibration_error | bool | False | Whether to record model Calibration Error during training |
 | topk_accuracy | bool | False | Whether to record model top-K accuracy during training |
 | seqlen_loss | bool | False | Whether to record model's loss for different context lengths during training |
+| loop_exit_probs | bool | False | Whether to record the model's exit probabilities for each loop and token in a looping model |
 
 
 ### Benchmarks Configuration settings

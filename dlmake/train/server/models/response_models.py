@@ -10,12 +10,18 @@ class IntegerResponseModel(BaseModel):
 
 
 class StateResponseModel(BaseModel):
-    crashed: bool
-    stopped: bool
-    loaded: bool
-    finished: bool
+    run_id: str
+    created: float
+    gpu_name: str
+    state: dict[str, bool]
+
 
 class EpochResponseModel(BaseModel):
+    epoch: int
+    timestamp: float
+    metrics: dict
+
+class EpochWithBenchmarkResponseModel(BaseModel):
     epoch: int
     timestamp: float
     metrics: dict

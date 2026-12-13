@@ -1,8 +1,7 @@
-from numpy import save
-
 from dlmake import Transformer, BaseDataLoader, Config
 from .utils import Logger, to_hashable
 import torch.multiprocessing as mp
+from datetime import datetime
 from .runner import Runner
 from .worker import Worker
 from typing import Type
@@ -11,6 +10,7 @@ import requests
 import hashlib
 import torch
 import json
+import time
 import uuid
 import os
 
@@ -142,7 +142,10 @@ class Trainer:
         if use_gpu:
             self.gpu_mib = int(subprocess.check_output(
                 ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader"]
-            ).decode().strip().split(" ")[0])
+            ).decode().strip().split(" ")[0])  # TODO: revise this value in case of machines with multiple GPUs
+            self.gpu_name = subprocess.check_output(
+                ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"]
+            ).decode().strip()
         else:
             p1 = subprocess.Popen(["free", "-m"], stdout=subprocess.PIPE)
             p1.wait()
@@ -151,37 +154,39 @@ class Trainer:
             p3 = subprocess.Popen(["head", "-n", "2"], stdin=p2.stdout, stdout=subprocess.PIPE)
             p3.wait()
             self.gpu_mib = int(subprocess.check_output(["tail", "-n", "1"], stdin=p3.stdout).decode().strip())
+            self.gpu_name = ""
 
-        if not os.path.exists(savepath):
-            os.mkdir(savepath)
+        self.config_hash = hash(to_hashable(config.state_dict()))
 
+
+    def train(self):
+        save_name = f"{self.name}"
+        if not os.path.exists(self.savepath):
+            os.mkdir(self.savepath)
         home = os.path.expanduser("~")
         if not os.path.exists(os.path.join(home, ".dlmake")):
             os.mkdir(os.path.join(home, ".dlmake"))
             os.mkdir(os.path.join(home, ".dlmake", "runs"))
-        self.h = hash(to_hashable(config.state_dict()))
 
-    def train(self):
-        save_name = f"{self.name}"
-        h_bytes = self.h.to_bytes(max(1, (self.h.bit_length() + 8) // 8), byteorder="big", signed=True)
+        h_bytes = self.config_hash.to_bytes(max(1, (self.config_hash.bit_length() + 8) // 8), byteorder="big", signed=True)
         digest = hashlib.sha256(h_bytes).digest()[:16]
         h = uuid.UUID(bytes=digest)
-        home = os.path.expanduser("~")
+
         if os.path.exists(os.path.join(home, ".dlmake", "runs", str(h))):
             with open(os.path.join(home, ".dlmake", "runs", str(h), "state.json"), "r") as f:
                 data = json.load(f)
-            if data["crashed"]:
+            if data["state"]["crashed"]:
                 print("A run with this same configuration has crashed before. Change configuration before trying again.")
                 print("Finished without training.")
                 return
-            elif data["finished"]:
+            elif data["state"]["finished"]:
                 if not self.retrain:
                     print("A run with this same configuration has been trained and finished. Rerun with 'retrain' enabled in Trainer.")
                     print("Fininshed without training.")
                     return
                 else:
                     os.rmdir(os.path.join("~/.dlmake", "runs", str(h)))
-            elif data["stopped"]:
+            elif data["state"]["stopped"]:
                 if not self.resume:
                     print("A run with this same configuration has been stopped. To resume it, enable 'resume' in Trainer.")
                     print("Fininshed without training.")
@@ -190,10 +195,15 @@ class Trainer:
             os.mkdir(os.path.join(home, ".dlmake", "runs", str(h)))
             with open(os.path.join(home, ".dlmake", "runs", str(h), "state.json"), "w") as f:
                 json.dump({
-                    "crashed": False,
-                    "stopped": False,
-                    "loaded": False,
-                    "finished": False,
+                    "run_id": str(h),
+                    "created": datetime.now().timestamp(),
+                    "gpu_name": self.gpu_name,
+                    "state": {
+                        "crashed": False,
+                        "stopped": False,
+                        "loaded": False,
+                        "finished": False
+                    }
                 }, f)
             torch.save(self.config.state_dict(), os.path.join(home, ".dlmake", "runs", str(h), "config.pt"))
             with open(os.path.join(home, ".dlmake", "runs", str(h), "progress.jsonl"), "w") as f:
@@ -201,8 +211,6 @@ class Trainer:
 
         if not os.path.exists(os.path.join(self.savepath, save_name)):
             exists = False
-            print(self.savepath)
-            print(os.path.join(self.savepath, save_name))
             os.mkdir(os.path.join(self.savepath, save_name))
         else:
             exists = True
@@ -220,6 +228,7 @@ class Trainer:
             del model
 
         ctx = mp.get_context("spawn")
+        stop_event = ctx.Event()
         worker = Worker(
             model_class=self.model_class,
             config=self.config,
@@ -235,7 +244,7 @@ class Trainer:
             resume=self.resume,
         )
         main2work, work2main = ctx.Pipe(duplex=False)
-        p1 = ctx.Process(target=worker.work, args=(work2main,))
+        p1 = ctx.Process(target=worker.work, args=(work2main, stop_event))
         if self.server:
             runner = Runner(self.config)
             p2 = ctx.Process(target=runner.run_server)
@@ -280,13 +289,10 @@ class Trainer:
                         p4.terminate()
                         p4.join()
                         p4.close()
-                    p2.terminate()  # type: ignore
-                    p2.join()  # type: ignore
-                    p2.close()  # type: ignore
                     if to_stop:
-                        p1.terminate()
-                        p1.join()
-                        p1.close()
+                        stop_event.set()
+                    p1.join()
+                    p1.close()
                     break
                 else:
                     if "metrics" in content.keys():
@@ -312,14 +318,31 @@ class Trainer:
                             p4.terminate()
                             p4.join()
                             p4.close()
-                        p2.terminate()  # type: ignore
-                        p2.join()  # type: ignore
-                        p2.close()  # type: ignore
                         break
             else:
                 if content == "end":
                     p1.join()
                     break
+
+        print("Ended training loop")
+        if self.server:
+            last_connection = 0.0
+            while True:
+                response = requests.get(
+                    f"http://{self.config.training.server.host}:{self.config.training.server.port}/internal/last_request"
+                )
+                if response.status_code != 200:
+                    raise ValueError("Something really bad must have happened for this error to appear.")
+                body = response.json()
+                last_connection = body["timestamp"]
+                now = datetime.now().timestamp()
+                print(f"Last request made at {last_connection:.4f} (now: {now:.4f})")
+                if now - last_connection > self.config.training.server.lifetime_timeout:
+                    break
+                time.sleep(1.0)
+            p2.terminate()  # type: ignore
+            p2.join()  # type: ignore
+            p2.close()  # type: ignore
 
     def __report_presence(self, id: str):
         response = requests.post(

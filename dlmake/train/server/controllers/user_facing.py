@@ -1,4 +1,4 @@
-from ..models import StateResponseModel, EpochResponseModel, SystemResponseModel
+from ..models import StateResponseModel, EpochResponseModel, SystemResponseModel, EpochWithBenchmarkResponseModel
 from fastapi import APIRouter, HTTPException, Query
 from ..services import RunService, StaticService, SystemService
 
@@ -7,7 +7,15 @@ router = APIRouter()
 
 
 @router.get(
-    "/run/{run_id}/state",
+    "/runs",
+    status_code=200,
+    response_model=list[StateResponseModel]
+)
+def get_runs():
+    return RunService.list_runs()
+
+@router.get(
+    "/run/{run_id}",
     response_model=StateResponseModel,
 )
 def get_state(run_id: str):
@@ -16,10 +24,9 @@ def get_state(run_id: str):
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
-
 @router.get(
-    "/run/{run_id}",
-    response_model=EpochResponseModel,
+    "/run/{run_id}/progress",
+    response_model=EpochResponseModel | EpochWithBenchmarkResponseModel,
 )
 def get_epoch_data(run_id: str):
     try:
@@ -31,7 +38,7 @@ def get_epoch_data(run_id: str):
 
 @router.get(
     "/run/{run_id}/history",
-    response_model=list[EpochResponseModel],
+    response_model=list[EpochResponseModel | EpochWithBenchmarkResponseModel],
 )
 def get_history(run_id: str, since: int = Query(..., ge=0)):
     try:

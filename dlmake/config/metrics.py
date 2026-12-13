@@ -16,6 +16,7 @@ params = {
     "calibration_error": (bool, False),
     "topk_accuracy": (bool, False),
     "seqlen_loss": (bool, False),
+    "loop_exit_probs": (bool, False),
 }
 
 
@@ -35,6 +36,7 @@ class MetricsSettings:
     calibration_error: bool
     topk_accuracy: bool
     seqlen_loss: bool
+    loop_exit_probs: bool
 
     @classmethod
     def from_dict(cls, *args):

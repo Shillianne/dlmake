@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from dlmake import Config
 from typing import Any
 import json
@@ -10,6 +11,18 @@ class RunService:
     lengths: dict[str, int] = {}
     buffer: dict[str, dict] = {}
     stopping: dict[str, list[bool]] = {}  # signal, aknowledged
+    last_request = 0.0
+
+    @staticmethod
+    def list_runs():
+        RunService.last_request = datetime.now().timestamp()
+        home = os.path.expanduser("~")
+        runs = os.listdir(os.path.join(home, ".dlmake", "runs"))
+        states = []
+        for run_id in runs:
+            with open(os.path.join(home, ".dlmake", "runs", run_id, "state.json"), "r") as f:
+                states.append(json.load(f))
+        return states
 
     @staticmethod
     def exists(run_id: str):
@@ -19,6 +32,7 @@ class RunService:
 
     @staticmethod
     def get_state(run_id: str):
+        RunService.last_request = datetime.now().timestamp()
         home = os.path.expanduser("~")
         runs = os.listdir(os.path.join(home, ".dlmake", "runs"))
         if run_id not in runs:
@@ -29,6 +43,7 @@ class RunService:
 
     @staticmethod
     def get_epoch_data(run_id: str) -> dict:
+        RunService.last_request = datetime.now().timestamp()
         home = os.path.expanduser("~")
         runs = os.listdir(os.path.join(home, ".dlmake", "runs"))
         if run_id not in runs:
@@ -52,15 +67,17 @@ class RunService:
         return data
 
     @staticmethod
-    def store_epoch_data(run_id: str, epoch: int, data: dict, end: bool):
-        for k, v in data.items():
-            RunService.buffer[run_id][k] = v
+    def store_epoch_data(run_id: str, epoch: int, data: dict, end: bool, data_source: Literal["metrics", "benchmarks"]):
+        if data_source in RunService.buffer[run_id].keys():
+            RunService.buffer[run_id][data_source].update(data)
+        else:
+            RunService.buffer[run_id][data_source] = data
         if end:
             if run_id not in RunService.lengths.keys():
                 RunService.lengths[run_id] = 0
             else:
                 RunService.lengths[run_id] += 1
-            RunService.buffer[run_id]["epoch"] = epoch + 1
+            RunService.buffer[run_id]["epoch"] = epoch
             RunService.buffer[run_id]["timestamp"] = datetime.now().timestamp()
             home = os.path.expanduser("~")
             with open(os.path.join(home, ".dlmake", "runs", run_id, "progress.jsonl"), "a") as f:
@@ -69,6 +86,7 @@ class RunService:
 
     @staticmethod
     def get_history(run_id: str, since: int):
+        RunService.last_request = datetime.now().timestamp()
         if not RunService.exists(run_id):
             raise ValueError(f"run_id {run_id} does not exist.")
         if run_id not in RunService.lengths.keys():
@@ -91,6 +109,7 @@ class RunService:
 
     @staticmethod
     def report_start(run_id: str):
+        RunService.buffer[run_id] = {}
         RunService.stopping[run_id] = [False, False]
 
     @staticmethod
@@ -103,9 +122,14 @@ class RunService:
 
     @staticmethod
     def stop_run(run_id: str):
+        RunService.last_request = datetime.now().timestamp()
         if not RunService.exists(run_id):
             raise ValueError(f"run_id {run_id} does not exist.")
         RunService.stopping[run_id][0] = True  # flip signal for stopping
         while not RunService.stopping[run_id][1]:
             continue
         return {"msg": f"Run {run_id} stopped."}
+
+    @staticmethod
+    def get_last_request():
+        return {"timestamp": RunService.last_request}

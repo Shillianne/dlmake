@@ -21,7 +21,8 @@ def update(request: MetricsRequestModel):
         request.run_id,
         request.epoch,
         request.metrics,
-        request.end
+        request.end,
+        "metrics",
     )
 
 @router.post(
@@ -34,7 +35,8 @@ def benchmarks_update(request: BenchmarkRequestModel):
         request.run_id,
         request.epoch,
         request.benchmarks,
-        request.end
+        request.end,
+        "benchmarks",
     )
 
 @router.post(
@@ -71,4 +73,10 @@ def start_run(run_id: str):
     "/internal/stop/{run_id}"
 )
 def stop_run(run_id: str):
-    RunService.realize_stop(run_id)
+    return RunService.realize_stop(run_id)
+
+@router.get(
+    "/internal/last_request"
+)
+def get_last_request():
+    return RunService.get_last_request()
