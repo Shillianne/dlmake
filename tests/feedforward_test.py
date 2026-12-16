@@ -40,6 +40,26 @@ class FeedForwardTest(unittest.TestCase):
         model = MockModel(config)
         self.assertIsInstance(model.decoders[0].mlp, MoE)
 
+    def test_moe_continuity(self):
+        from dlmake.base.ff import MoE, PrevMoE
+        config = Config.from_yaml("tests/configs/ff_forward_moe_no_latent_no_shared.yaml")
+        B = config.batch_size
+        C = config.ctx_size
+        E = config.embed_dim
+        x = torch.rand(B, C, E, dtype=config.dtype)
+        prev_moe = PrevMoE(config, shallow=False)
+        moe = MoE(config, shallow=False)
+
+        moe.gate.linear.weight = prev_moe.gate.linear.weight
+        moe.gate.linear.bias = prev_moe.gate.linear.bias
+        moe.expert_w1 = prev_moe.expert_w1
+        moe.expert_w2 = prev_moe.expert_w2
+        moe.expert_w3 = prev_moe.expert_w3
+
+        prev_result = prev_moe(x)
+        moe_result = moe(x)
+        self.assertTrue(torch.allclose(prev_result, moe_result))
+
     def test_ff_moe_latent(self):
         from dlmake import MoE
         config = Config.from_yaml("tests/configs/ff_moe_latent.yaml")

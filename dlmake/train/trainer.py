@@ -8,6 +8,7 @@ from typing import Type
 import subprocess
 import requests
 import hashlib
+import shutil
 import torch
 import json
 import time
@@ -172,6 +173,18 @@ class Trainer:
         digest = hashlib.sha256(h_bytes).digest()[:16]
         h = uuid.UUID(bytes=digest)
 
+        initial_config = {
+            "run_id": str(h),
+            "created": datetime.now().timestamp(),
+            "gpu_name": self.gpu_name,
+            "state": {
+                "crashed": False,
+                "stopped": False,
+                "loaded": False,
+                "finished": False
+            }
+        }
+
         if os.path.exists(os.path.join(home, ".dlmake", "runs", str(h))):
             with open(os.path.join(home, ".dlmake", "runs", str(h), "state.json"), "r") as f:
                 data = json.load(f)
@@ -185,7 +198,13 @@ class Trainer:
                     print("Fininshed without training.")
                     return
                 else:
-                    os.rmdir(os.path.join("~/.dlmake", "runs", str(h)))
+                    shutil.rmtree(os.path.join(home, ".dlmake", "runs", str(h)))
+                    os.mkdir(os.path.join(home, ".dlmake", "runs", str(h)))
+                    with open(os.path.join(home, ".dlmake", "runs", str(h), "state.json"), "w") as f:
+                        json.dump(initial_config, f)
+                    torch.save(self.config.state_dict(), os.path.join(home, ".dlmake", "runs", str(h), "config.pt"))
+                    with open(os.path.join(home, ".dlmake", "runs", str(h), "progress.jsonl"), "w") as f:
+                        pass
             elif data["state"]["stopped"]:
                 if not self.resume:
                     print("A run with this same configuration has been stopped. To resume it, enable 'resume' in Trainer.")
@@ -194,17 +213,7 @@ class Trainer:
         else:
             os.mkdir(os.path.join(home, ".dlmake", "runs", str(h)))
             with open(os.path.join(home, ".dlmake", "runs", str(h), "state.json"), "w") as f:
-                json.dump({
-                    "run_id": str(h),
-                    "created": datetime.now().timestamp(),
-                    "gpu_name": self.gpu_name,
-                    "state": {
-                        "crashed": False,
-                        "stopped": False,
-                        "loaded": False,
-                        "finished": False
-                    }
-                }, f)
+                json.dump(initial_config, f)
             torch.save(self.config.state_dict(), os.path.join(home, ".dlmake", "runs", str(h), "config.pt"))
             with open(os.path.join(home, ".dlmake", "runs", str(h), "progress.jsonl"), "w") as f:
                 pass

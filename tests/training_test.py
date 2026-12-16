@@ -57,75 +57,75 @@ class MockDataloader(OnlineDataLoader):
 
 class TrainingTest(unittest.TestCase):
     
-    # def test_train_no_loop_no_server(self):
-    #     trainer = Trainer(
-    #         model=BaseTransformer,
-    #         dataloader=MockDataloader,
-    #         config_path="tests/configs/training_no_looping_no_server.yaml",
-    #         datapath="",
-    #         savepath="train",
-    #         device=("cuda" if torch.cuda.is_available() else "cpu"),
-    #     )
-    #     trainer.train()
-    #
-    # def test_train_loop_no_server(self):
-    #     trainer = Trainer(
-    #         model=BaseTransformer,
-    #         dataloader=MockDataloader,
-    #         config_path="tests/configs/training_looping_no_server.yaml",
-    #         datapath="",
-    #         savepath="train",
-    #         device=("cuda" if torch.cuda.is_available() else "cpu"),
-    #     )
-    #     trainer.train()
-    #
-    # def test_train_no_loop_server(self):
-    #     trainer = Trainer(
-    #         model=BaseTransformer,
-    #         dataloader=MockDataloader,
-    #         config_path="tests/configs/training_no_looping_server.yaml",
-    #         datapath="",
-    #         savepath="train",
-    #         device=("cuda" if torch.cuda.is_available() else "cpu"),
-    #     )
-    #     trainer.train()
-    #
-    # def test_train_loop_server(self):
-    #     trainer = Trainer(
-    #         model=BaseTransformer,
-    #         dataloader=MockDataloader,
-    #         config_path="tests/configs/training_looping_server.yaml",
-    #         datapath="",
-    #         savepath="train",
-    #         device=("cuda" if torch.cuda.is_available() else "cpu"),
-    #     )
-    #     trainer.train()
-    #
-    # def test_train_interrupt(self):
-    #     trainer = Trainer(
-    #         model=BaseTransformer,
-    #         dataloader=MockDataloader,
-    #         config_path="tests/configs/training_no_looping_server.yaml",
-    #         datapath="",
-    #         savepath="train",
-    #         device=("cuda" if torch.cuda.is_available() else "cpu"),
-    #     )
-    #     config = Config.from_yaml("tests/configs/training_no_looping_server.yaml")
-    #     h_bytes = trainer.config_hash.to_bytes(max(1, (trainer.config_hash.bit_length() + 8) // 8), byteorder="big", signed=True)
-    #     digest = hashlib.sha256(h_bytes).digest()[:16]
-    #     h = uuid.UUID(bytes=digest)
-    #
-    #     ctx = mp.get_context("spawn")
-    #     process = ctx.Process(target=trainer.train)
-    #     process.start()
-    #     print("Waiting for 60 seconds...")
-    #     time.sleep(60)
-    #     print("Cancelling training.")
-    #     response = requests.post(
-    #         f"http://{config.training.server.host}:{config.training.server.port}/stop/{h}"
-    #     )
-    #     self.assertEqual(response.status_code, 200)
-    #     process.join()
+    def test_train_no_loop_no_server(self):
+        trainer = Trainer(
+            model=BaseTransformer,
+            dataloader=MockDataloader,
+            config_path="tests/configs/training_no_looping_no_server.yaml",
+            datapath="",
+            savepath="train",
+            device=("cuda" if torch.cuda.is_available() else "cpu"),
+        )
+        trainer.train()
+
+    def test_train_loop_no_server(self):
+        trainer = Trainer(
+            model=BaseTransformer,
+            dataloader=MockDataloader,
+            config_path="tests/configs/training_looping_no_server.yaml",
+            datapath="",
+            savepath="train",
+            device=("cuda" if torch.cuda.is_available() else "cpu"),
+        )
+        trainer.train()
+
+    def test_train_no_loop_server(self):
+        trainer = Trainer(
+            model=BaseTransformer,
+            dataloader=MockDataloader,
+            config_path="tests/configs/training_no_looping_server.yaml",
+            datapath="",
+            savepath="train",
+            device=("cuda" if torch.cuda.is_available() else "cpu"),
+        )
+        trainer.train()
+
+    def test_train_loop_server(self):
+        trainer = Trainer(
+            model=BaseTransformer,
+            dataloader=MockDataloader,
+            config_path="tests/configs/training_looping_server.yaml",
+            datapath="",
+            savepath="train",
+            device=("cuda" if torch.cuda.is_available() else "cpu"),
+        )
+        trainer.train()
+
+    def test_train_interrupt(self):
+        trainer = Trainer(
+            model=BaseTransformer,
+            dataloader=MockDataloader,
+            config_path="tests/configs/training_no_looping_server.yaml",
+            datapath="",
+            savepath="train",
+            device=("cuda" if torch.cuda.is_available() else "cpu"),
+        )
+        config = Config.from_yaml("tests/configs/training_no_looping_server.yaml")
+        h_bytes = trainer.config_hash.to_bytes(max(1, (trainer.config_hash.bit_length() + 8) // 8), byteorder="big", signed=True)
+        digest = hashlib.sha256(h_bytes).digest()[:16]
+        h = uuid.UUID(bytes=digest)
+
+        ctx = mp.get_context("spawn")
+        process = ctx.Process(target=trainer.train)
+        process.start()
+        print("Waiting for 60 seconds...")
+        time.sleep(60)
+        print("Cancelling training.")
+        response = requests.post(
+            f"http://{config.training.server.host}:{config.training.server.port}/stop/{h}"
+        )
+        self.assertEqual(response.status_code, 200)
+        process.join()
 
     def test_train_no_loop_server_consumer(self):
         trainer = Trainer(
