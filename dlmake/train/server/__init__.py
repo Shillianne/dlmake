@@ -1,4 +1,4 @@
-from .controllers import stat_router, benchmark_router
+from .controllers import internal_router, user_router
 from fastapi import FastAPI
 from dlmake import Config
 import uvicorn
@@ -15,12 +15,8 @@ class TrainingServer:
         def health():
             return {"status": "ok"}
 
-        @self.app.get("/config/metrics")
-        def metrics():
-            return config.training.logging.metrics.__dict__
-
-        self.app.include_router(stat_router)
-        self.app.include_router(benchmark_router)
+        self.app.include_router(internal_router)
+        self.app.include_router(user_router)
 
     def run(self):
         uvicorn.run(self.app, host=self.host, port=self.port)

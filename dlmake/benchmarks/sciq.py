@@ -32,8 +32,7 @@ class SciQ(Benchmark):
             self.dataset = DatasetDict.load_from_disk(self.savepath)["validation"]
         else:
             dataset = load_dataset("allenai/sciq")
-            if int(os.environ.get("DLMAKE_TESTING", -1)) == -1:
-                dataset.save_to_disk(self.savepath)
+            dataset.save_to_disk(self.savepath)
             self.dataset = dataset["validation"]
 
     def __iter__(self):

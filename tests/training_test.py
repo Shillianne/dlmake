@@ -1,11 +1,18 @@
 from dlmake import OnlineDataLoader, Trainer, BaseTransformer, Config
+from consumer import Consumer
+import multiprocessing as mp
 from typing import Literal
+import requests
 import unittest
+import hashlib
 import torch
-import os
+import time
+import uuid
 
 
 class MockDataloader(OnlineDataLoader):
+    total_tokens = 100_000_000
+
     def __init__(
         self,
         config: Config,
@@ -24,6 +31,7 @@ class MockDataloader(OnlineDataLoader):
             world_size,
         )
         self.batch_accum = config.training.tokens_per_epoch // (config.batch_size * config.ctx_size * world_size)
+        self.ctx = config.ctx_size
         self.i = 0
 
     def reset(self):
@@ -50,53 +58,90 @@ class MockDataloader(OnlineDataLoader):
 class TrainingTest(unittest.TestCase):
     
     def test_train_no_loop_no_server(self):
-        os.environ["DLMAKE_TESTING"] = "1"
         trainer = Trainer(
             model=BaseTransformer,
             dataloader=MockDataloader,
             config_path="tests/configs/training_no_looping_no_server.yaml",
             datapath="",
-            savepath="",
-            benchmarks=[],
+            savepath="train",
             device=("cuda" if torch.cuda.is_available() else "cpu"),
         )
         trainer.train()
 
     def test_train_loop_no_server(self):
-        os.environ["DLMAKE_TESTING"] = "1"
         trainer = Trainer(
             model=BaseTransformer,
             dataloader=MockDataloader,
             config_path="tests/configs/training_looping_no_server.yaml",
             datapath="",
-            savepath="",
-            benchmarks=[],
+            savepath="train",
             device=("cuda" if torch.cuda.is_available() else "cpu"),
         )
         trainer.train()
 
     def test_train_no_loop_server(self):
-        os.environ["DLMAKE_TESTING"] = "1"
         trainer = Trainer(
             model=BaseTransformer,
             dataloader=MockDataloader,
             config_path="tests/configs/training_no_looping_server.yaml",
             datapath="",
-            savepath="",
-            benchmarks=[],
+            savepath="train",
             device=("cuda" if torch.cuda.is_available() else "cpu"),
         )
         trainer.train()
 
     def test_train_loop_server(self):
-        os.environ["DLMAKE_TESTING"] = "1"
         trainer = Trainer(
             model=BaseTransformer,
             dataloader=MockDataloader,
             config_path="tests/configs/training_looping_server.yaml",
             datapath="",
-            savepath="",
-            benchmarks=[],
+            savepath="train",
             device=("cuda" if torch.cuda.is_available() else "cpu"),
         )
         trainer.train()
+
+    def test_train_interrupt(self):
+        trainer = Trainer(
+            model=BaseTransformer,
+            dataloader=MockDataloader,
+            config_path="tests/configs/training_no_looping_server.yaml",
+            datapath="",
+            savepath="train",
+            device=("cuda" if torch.cuda.is_available() else "cpu"),
+        )
+        config = Config.from_yaml("tests/configs/training_no_looping_server.yaml")
+        h_bytes = trainer.config_hash.to_bytes(max(1, (trainer.config_hash.bit_length() + 8) // 8), byteorder="big", signed=True)
+        digest = hashlib.sha256(h_bytes).digest()[:16]
+        h = uuid.UUID(bytes=digest)
+
+        ctx = mp.get_context("spawn")
+        process = ctx.Process(target=trainer.train)
+        process.start()
+        print("Waiting for 60 seconds...")
+        time.sleep(60)
+        print("Cancelling training.")
+        response = requests.post(
+            f"http://{config.training.server.host}:{config.training.server.port}/stop/{h}"
+        )
+        self.assertEqual(response.status_code, 200)
+        process.join()
+
+    def test_train_no_loop_server_consumer(self):
+        trainer = Trainer(
+            model=BaseTransformer,
+            dataloader=MockDataloader,
+            config_path="tests/configs/training_no_looping_server.yaml",
+            datapath="",
+            savepath="train",
+            device=("cuda" if torch.cuda.is_available() else "cpu"),
+            retrain=True,
+        )
+
+        config = Config.from_yaml("tests/configs/training_no_looping_server.yaml")
+        consumer = Consumer(config)
+        ctx = mp.get_context("spawn")
+        process = ctx.Process(target=trainer.train)
+        process.start()
+        consumer.consume()
+        process.join()

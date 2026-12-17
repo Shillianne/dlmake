@@ -10,488 +10,181 @@
   - Body: `{"status": "ok" }`
   - Explanation: The server is functioning correctly.
 
-### GET `/metrics/loss`: Returns the last value for the training loss
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
+### GET `/runs`: Lists the existing runs and their status
 
 **Response format**
 
 - HTTP status code 200
-  - Body: float or None
 
-### GET `/metrics/acc`: Returns the last value for the training accuracy
+Returns a list for all existing training runs, no matter their present status. The information each item in the list contains is explained in more detail in the documentation for the `/run/{run_id}` endpoint.
 
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: float or None
-
-### GET `/metrics/test_loss`: Returns the last value for the testing loss
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
+### GET `/run/{run_id}`: Returns the state of the training run
 
 **Response format**
 
 - HTTP status code 200
-  - Body: float or None
 
-### GET `/metrics/test_acc`: Returns the last value for the testing accuracy
+Returns a json with the following information: 
 
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
+```json
+{
+    "run_id": str,
+    "created": float,
+    "state"": {
+        "crashed": bool,
+        "stopped": bool,
+        "loaded": bool,
+        "finished": bool
+    }
+}
+```
 
-**Response format**
+Where `created` will be time the training run was initiated, `run_id` is the id of the training run and `state` will be the status the run is at. If the model ran out of memory during initialization or training, `crashed` will be true. If the model was interrupted during training `stopped` will be true. If the model loaded and is actively training, `loaded` will be true. If the model ended training, `finished` will be true. Under all other circumstances the variables will be false.
 
-- HTTP status code 200
-  - Body: float or None
+- HTTP status code 404
 
-### GET `/metrics/val_loss`: Returns the last value for the validation loss
+If the provided run isn't found.
 
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
+### GET `/run/{run_id}/progress`: Returns the first available epoch data
 
-**Response format**
-
-- HTTP status code 200
-  - Body: float or None
-
-### GET `/metrics/val_acc`: Returns the last value for the validation accuracy
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: float or None
-
-### GET `/metrics/norm`: Returns the last value for the gradient norm
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
+This endpoint returns information for the metrics and benchmarks obtained in each epoch. The first request to this endpoint after a training run start will return the information for the first epoch, and subsequent calls will return the information for the following epochs, independently of the rate of training of the model.
 
 **Response format**
 
 - HTTP status code 200
-  - Body: float or None
 
-### GET `/metrics/tkps`: Returns the last value or the training tokens per second
+The response body is given in the following format:
 
-Depending on whether there is a value pending to be read, the endpoint will either return the int value or None.
+```json
+{
+    "epoch": int,
+    "timestamp": float,
+    "metrics": {...},
+    "benchmarks": {...},
+}
+```
+
+The `epoch` field is an integer representing the current iteration of training, starting at a value of 1 for the first iteration. The `timestamp` field is a floating-point value representing the UNIX time the epoch was finished at. The `metrics` and `benchmarks` fields contain objects with fields associated to their corresponding categories. For these two last fields, their subfields can be:
+
+Metrics:
+Almost all metrics are determined by the split they act upon. All metrics that have a split are uniquely named by their split followed by their metric name (i.e. `test_calibration_error`), except if their only split is train, in which case they only have the metric as the field name (i.e. there is no `train_lr`, only `lr`). If a subfield in the `metrics` field has a correlated setting on the configuration file, that subfield may not be present at all, no matter if it has train as a split it acts upon on.
+
+
+| Field | Split(s) | Description |
+|-------|----------|-------------|
+| loss | train, test, val | The loss for the model in each of the splits. `train_loss` is always present as a field, while the others depend on configuration settings. |
+| acc | train, test, val | The token accuracy of the model in each of the splits. `train_acc` is always present, while the others depend on configuration settings. |
+| norm | train | The gradient norm of the model. It is always present as a field. |
+| tkps | train | The tokens per second the training was performed at. It is always present as a field. |
+| mfu | train | The Model FLOPS Utilization during training. It is always present as a field. |
+| eta | train | The estimated remaining time for the training of the model in seconds. It is always present as a field. |
+| lr | train | The learning rate of the optimizer at the current epoch. Is is always present as a field. |
+| time | train, test, val | The amount of time spent in seconds on each of its corresponding splits. `train_time` is always present as a field while the others depend on configuration settings. |
+| benchmark_time | - | The amount of time in seconds spent running the models through a benchmark suite. This field may not be present if the configuration was set to not run benchmarks. |
+| precision | train, test, val | The model's precision on each of the splits. Depending on whether it was set on the configuration, these fields may not be present. |
+| recall | train, test, val | The model's recall on each of the splits. Depending on whether it was set on the configuration, these fields may not be present. |
+| specificity | train, test, val | The model's specificity on each of the splits. Depending on whether it was set on the configuration, these fields may not be present. |
+| f1score | train, test, val | The model's F-1 Score on each of the splits. Depending on whether it was set on the configuration, these fields may not be present. |
+| perplexity | train, test, val | The model's perplexity on each of the splits. Depending on whether it was set on the configuration, these fields may not be present. |
+| calibration_error | train, test, val | The model's calibration_error on each of the splits. Depending on whether it was set on the configuration, these fields may not be present. |
+| top5_acc | test, val | The model's token accuracy considering the 5 most likely tokens. These fields may not be present if no test or validation split was selected. |
+| top10_acc | test, val | The model's token accuracy considering the 10 most likely tokens. These fields may not be present if no test or validation split was selected. |
+| top50_acc | test, val | The model's token accuracy considering the 50 most likely tokens. These fields may not be present if no test or validation split was selected. |
+| seqlen_loss | test, val | The sequence length loss of the model measuring how loss changes accross different context lengths. It's represented as an object with subfields assigned to each of the smaller context lengths and their associated losses. It may not be present if the metric wasn't chosen in the configuration. |
+| loop_exit_probs | train | The model's unnormalized exit probabilities for each loop and token. It's represented as a list of lists originating from a tensor of shape `(num_loops, batch_size, context_size, 1)`, where each token of each batch is asignned an exit probability for its loop |
+
+
+Benchmarks:
+Benchmarks are run independently of splits, and are only done if the appropiate setting is enabled in the configuration. Each benchmark has two fields: `acc` and `acc_norm`, for the accuracy and normalized accuracy respectively, and each is a floating point value.
+
+
+| Field | Description |
+|-------|-------------|
+| hellaswag | The accuracy of the model on the HellaSwag benchmark | 
+| arc_easy | The accuracy of the model on the ARC-Easy benchmark | 
+| arc_challenge | The accuracy of the model on the ARC-Challenge benchmark | 
+| piqa | The accuracy of the model on the PIQA benchmark | 
+| sciq | The accuracy of the model on the SciQ benchmark | 
+| winogrande | The accuracy of the model on the Winogrande benchmark | 
+| openbookqa | The accuracy of the model on the OpenBookQA benchmark | 
+| commonsenseqa | The accuracy of the model on the CommonSenseQA benchmark | 
+| mmlu | The accuracy of the model on the MMLU benchmark | 
+
+
+- HTTP status code 404
+
+Response given if the `run_id` doesn't correspond to any existing training runs.
+
+- HTTP status code 425
+
+Response given when a request is made before the training run updates the latest information. It's expected for the client to make another request later on to get the epoch information.
+
+### GET `/run/{run_id}/history?since={epoch}`: Gets the information from all epochs since the specified one
+
+Returns the information from all epochs since the one given until the latest one. This updates the epoch a client would receive requesting at `/run/{run_id}/progress`. For example, suppose the latest epoch information requested at `/run/{run_id}/progress` was the one for epoch 2 and the training run is at epoch 10. If a client requests the history from epoch 2 onwards, it would receive information from epochs 3 to 10, and the next time the client requests at `/run/{run_id}/progress`, it would receive information for epoch 11 if it's available.
+
+- HTTP status code 200
+
+Returns a list with each epoch's information. Refer to the response from `/run/{run_id}/progress` for the information an epoch contains.
+
+- HTTP status code 404
+
+Response given if the `run_id` doesn't correspond to any existing training runs.
+
+- HTTP status code 416
+
+Response given if the indicated epoch starting point is greater than the current trainng progress.
+
+### GET `/stop/{run_id}`: Stops the training of the given run_id
+
+Stops the training of the given run if it exists. The client may have to wait for the run to stop while on the request, as it's a blocking action.
 
 **Response format**
 
 - HTTP status code 200
-  - Body: int or None
 
-### GET `/metrics/mfu`: Returns the last value for the model FLOPS utilization (MFU)
+Returns a short message aknowledging that the training run was stopped.
 
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
+- HTTP status code 404
 
-**Response format**
+Response given if the specified training run wasn't found. Unless this endpoint is being called immediately after a training run's creation, the client should retry with a different run id.
 
-- HTTP status code 200
-  - Body: float or None
-
-### GET `/metrics/vram`: Returns the last value for the used GPU VRAM
-
-Depending on whether there is a value pending to be read, the endpoint will either return the int value or None.
-The value is measured in MiB.
-
-**Response format**
+### GET `/system/mem_total`: Gives the total memory of the system
 
 - HTTP status code 200
-  - Body: int or None
 
-### GET `/metrics/usage`: Returns the last value for the usage of the GPU
+Returns an integer representing the total VRAM capacity of the machine the training run is performed in in MiB, adding up VRAM across multiple GPUs if present. In case the system has no GPU, it returns the system's RAM in MiB.
 
-Depending on whether there is a value pending to be read, the endpoint will either return the int value or None.
-The value is measured in percentage.
+- HTTP status code 425
 
-**Response format**
+Response given when a request is made before the system's memory has been reported. It's expected for the client to call the endpoint again at a later time.
 
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/epoch`: Returns the last value for the current training epoch
-
-Depending on whether there is a value pending to be read, the endpoint will either return the int value or None.
-
-**Response format**
+### GET `/system/mem_used`: Gives the amount of memory used in the system
 
 - HTTP status code 200
-  - Body: int or None
 
-### GET `/metrics/eta`: Returns the last value for the estimation of the reamining training time
+Returns an integer representing the amount of VRAM used during a training run across all GPUs in MiB. In case the system has no GPU, it returns the amount of system RAM used in MiB.
 
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
+- HTTP status code 425
 
-**Response format**
+Response given when a request is made before a system memory usage metric has been reported. It's expected for the client to call the endpoint again at a later time.
 
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/lr`: Returns the last value for the learning rate
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
+### GET `/system/n_gpus`: Gives the amount of GPUs in the system
 
 - HTTP status code 200
-  - Body: int or None
 
-### GET `/metrics/train_time`: Returns the last value for the current iteration's time spent training the model
+Returns the number of GPUs in the system the training run is being performed on. If the system doesn't have any GPUs, this endpoint will always return 0.
 
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
+- HTTP status code 425
 
-**Response format**
+Response given when a request is made before the number of GPUs has been reported. It's expected for the client to call the endpoint again at a later time.
 
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/test_time`: Returns the last value for the current iteration's time spent testing the model
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
+### GET `/system/gpu_usage`: Gives the GPU utilization for the system
 
 - HTTP status code 200
-  - Body: int or None
 
-### GET `/metrics/val_time`: Returns the last value for the current iteration's time spent validating the model
+Returns an integer representing the average utilization of all GPUs in the system the training run is being performed on. If no GPU is present in the system, this enpoint will always fail.
 
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
+- HTTP status code 425
 
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/benchmark_time`: Returns the last value for the current iteration's time spent benchmarking the model
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/precision`: Returns the last value for the training precision
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/recall`: Returns the last value for the training recall
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/specificity`: Returns the last value for the training specificity
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/f1score`: Returns the last value for the training F-1 Score
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/perplexity`: Returns the last value for the training perplexity
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/calibration_error`: Returns the last value for the training Calibration Error
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/test_precision`: Returns the last value for the test precision
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/test_recall`: Returns the last value for the test recall
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/test_specificity`: Returns the last value for the test_specificity
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/test_f1score`: Returns the last value for the test F-1 Score
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/test_perplexity`: Returns the last value for the test perplexity
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/test_calibration_error`: Returns the last value for the test Calibration Error
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/val_precision`: Returns the last value for the validation precision
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/val_recall`: Returns the last value for the validation recall
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/val_specificity`: Returns the last value for the validation specificity
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/val_f1score`: Returns the last value for the validation F-1 Score
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/val_perplexity`: Returns the last value for the validation perplexity
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/val_calibration_error`: Returns the last value for the validation Calibration Error
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/test_topk_acc`: Returns the last value for the test top-K Accuracy
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-The response is formated as 3 floating values:
-    - top-5 Accuracy
-    - top-10 Accuracy
-    - top-50 Accuracy
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/val_topk_acc`: Returns the last value for the validation top-K Accuracy
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-The response is formated as 3 floating values:
-    - top-5 Accuracy
-    - top-10 Accuracy
-    - top-50 Accuracy
-
-- HTTP status code 200
-  - Body: int or None
-
-### GET `/metrics/test_seqlen_loss`: Returns the last value for the test Sequence length loss
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-This endpoint returns the loss with increasing sequence lengths, up until the default context size of the model.
-
-**Response format**
-
-The response is formated as 8 floating values for each of the losses.
-
-- HTTP status code 200
-  - Body: list or None
-
-### GET `/metrics/val_seqlen_loss`: Returns the last value for the validation Sequence length loss
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-This endpoint returns the loss with increasing sequence lengths, up until the default context size of the model.
-
-**Response format**
-
-The response is formated as 8 floating values for each of the losses.
-
-- HTTP status code 200
-  - Body: list or None
-
-### GET `/metrics/loop`: Returns the last value for the unnormalized exit probabilities for a looping model
-
-The probabilities are stored in a tensor, so to make them able to be sent they are converted into a stream of bytes. On the receiving side, the byte stream should be unpickled and each element of the resulting list should be loaded with torch.
-
-**Response format**
-
-- HTTP status code 200
-  - Body: bytes
-
-### GET `/benchmarks/hellaswag`: Returns the last value for the Hellaswag benchmark
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-It stores 2 floating point numbers, the first being the accuracy for the task and the second one the normalized accuracy.
-
-- HTTP status code 200
-  - Body: tuple or None
-
-### GET `/benchmarks/arc_easy`: Returns the last value for the ARC-Easy benchmark
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-It stores 2 floating point numbers, the first being the accuracy for the task and the second one the normalized accuracy.
-
-- HTTP status code 200
-  - Body: tuple or None
-
-### GET `/benchmarks/arc_challenge`: Returns the last value for the ARC-Challenge benchmark
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-It stores 2 floating point numbers, the first being the accuracy for the task and the second one the normalized accuracy.
-
-- HTTP status code 200
-  - Body: tuple or None
-
-### GET `/benchmarks/piqa`: Returns the last value for the PIQA benchmark
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-It stores 2 floating point numbers, the first being the accuracy for the task and the second one the normalized accuracy.
-
-- HTTP status code 200
-  - Body: tuple or None
-
-### GET `/benchmarks/sciq`: Returns the last value for the SciQ benchmark
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-It stores 2 floating point numbers, the first being the accuracy for the task and the second one the normalized accuracy.
-
-- HTTP status code 200
-  - Body: tuple or None
-
-### GET `/benchmarks/winogrande`: Returns the last value for the Winogrande benchmark
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-It stores 2 floating point numbers, the first being the accuracy for the task and the second one the normalized accuracy.
-
-- HTTP status code 200
-  - Body: tuple or None
-
-### GET `/benchmarks/openbookqa`: Returns the last value for the OpenBookQA benchmark
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-It stores 2 floating point numbers, the first being the accuracy for the task and the second one the normalized accuracy.
-
-- HTTP status code 200
-  - Body: tuple or None
-
-### GET `/benchmarks/commonsenseqa`: Returns the last value for the CommonSenseQA benchmark
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-It stores 2 floating point numbers, the first being the accuracy for the task and the second one the normalized accuracy.
-
-- HTTP status code 200
-  - Body: tuple or None
-
-### GET `/benchmarks/mmlu`: Returns the last value for the MMLU benchmark
-
-Depending on whether there is a value pending to be read, the endpoint will either return the float value or None.
-
-**Response format**
-
-It stores 2 floating point numbers, the first being the accuracy for the task and the second one the normalized accuracy.
-
-- HTTP status code 200
-  - Body: tuple or None
+Response given when a request is made before a utilization value has been reported, or when no GPU is present in the system. In the first case, it's expected for the client to call the endpoint again at a later time.

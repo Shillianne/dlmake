@@ -2,6 +2,8 @@ from dlmake import Transformer, Config, BaseDataLoader, SplitGenerator, Benchmar
 from torch.distributed import init_process_group, destroy_process_group
 from torch.nn.parallel import DistributedDataParallel as DDP
 from multiprocessing.connection import Connection
+from torch.optim.lr_scheduler import LRScheduler
+from multiprocessing.synchronize import Event
 from .utils import Logger, progress_factory
 from typing import Type, cast, Optional
 from .benchmarks import BenchmarkSuite
@@ -10,7 +12,9 @@ from torch.optim import Optimizer
 import torch.distributed as dist
 import torch.nn as nn
 import torch
+import json
 import time
+import uuid
 import os
 import re
 
@@ -23,17 +27,18 @@ class Worker:
         datapath: str,
         savepath: str,
         dataloader: Type[BaseDataLoader],
-        benchmarks: list[Benchmark],
         model_index: int,
         model_count: int,
         device: str,
         logger: Logger,
+        id: uuid.UUID,
+        retrain: bool = False,
+        resume: bool = False,
         **kwargs
     ):
         self.saves = 0
         self.model_class = model_class
         self.ddp = int(os.environ.get("RANK", -1)) != -1
-        self.testing = int(os.environ.get("DLMAKE_TESTING", -1)) != -1
         self.device = device
         self.logger = logger
         self.config = config
@@ -42,18 +47,23 @@ class Worker:
         self.dataloader = dataloader
         self.model_index = model_index
         self.model_count = model_count
-        self.benchmarks = benchmarks
+        self.id = id
+        self.retrain = retrain
+        self.resume = resume
         self.custom_ff = None
         self.custom_shallow_ff = None
         self.optimizer_class = None
         self.scheduler_class = None
         self.loss_class = None
         self.accuracy_class = None
+
         self.loss_history: list[torch.Tensor] = []
         self.acc_history: list[torch.Tensor] = []
         self.norm_history: list[torch.Tensor] = []
         self.test_loss: list[torch.Tensor] = []
         self.test_acc: list[torch.Tensor] = []
+        self.benchmarks: dict[str, dict[str, list[float]]] = {}
+        self.metrics= {}
 
         for k, v in kwargs.items():
             if k == "optimizer":
@@ -115,7 +125,7 @@ class Worker:
         else:
             return model
 
-    def __train(self, pipe: Connection, model: Transformer):
+    def __train(self, pipe: Connection, stop_event: Event, model: Transformer):
         acc_time = 0
         running_mfu = 1.0
         t = 1000 if self.config.training.logging.time_precision == "ms" else 1
@@ -125,70 +135,80 @@ class Worker:
         test_print_f = progress_factory(self.config.training.logging, split="test")
         test_rate = self.config.training.test_rate if self.config.training.test_rate is not None else 100
         val_rate = self.config.training.val_rate if self.config.training.val_rate is not None else 0
-        if self.config.training.use_val:
-            val_print_f = progress_factory(self.config.training.logging, split="val")
-            if self.dataloader.online:
-                train_dataloader, test_dataloader, val_dataloader = SplitGenerator(
-                    use_val=True,
-                    dataloader=self.dataloader,
-                    online=True,
-                    train_size=train_size,
-                    test_size=test_size
-                ).generate_splits(
-                    config=self.config,
-                    rank=self.ddp_rank,
-                    world_size=self.ddp_world_size,
-                    total_tokens=self.dataloader.total_tokens
-                )
-            else:
-                train_dataloader, test_dataloader, val_dataloader = SplitGenerator(
-                    use_val=True,
-                    dataloader=self.dataloader,
-                    online=False,
-                    train_size=train_size,
-                    test_size=test_size
-                ).generate_splits(
-                    config=self.config,
-                    rank=self.ddp_rank,
-                    world_size=self.ddp_world_size,
-                    data_path=self.datapath,
-                )
+        if self.resume:
+            (model,
+             optimizer,
+             scheduler,
+             train_dataloader,
+             test_dataloader,
+             val_dataloader,
+             val_print_f,
+             epoch) = self.__load(pipe)
         else:
-            val_dataloader = None
-            val_print_f = None
-            if self.dataloader.online:
-                train_dataloader, test_dataloader = SplitGenerator(
-                    use_val=False,
-                    dataloader=self.dataloader,
-                    online=True,
-                    train_size=train_size,
-                    test_size=test_size
-                ).generate_splits(
-                    config=self.config,
-                    rank=self.ddp_rank,
-                    world_size=self.ddp_world_size,
-                    total_tokens=self.dataloader.total_tokens
-                )
+            if self.config.training.use_val:
+                val_print_f = progress_factory(self.config.training.logging, split="val")
+                if self.dataloader.online:
+                    train_dataloader, test_dataloader, val_dataloader = SplitGenerator(
+                        use_val=True,
+                        dataloader=self.dataloader,
+                        online=True,
+                        train_size=train_size,
+                        test_size=test_size
+                    ).generate_splits(
+                        config=self.config,
+                        rank=self.ddp_rank,
+                        world_size=self.ddp_world_size,
+                        total_tokens=self.dataloader.total_tokens
+                    )
+                else:
+                    train_dataloader, test_dataloader, val_dataloader = SplitGenerator(
+                        use_val=True,
+                        dataloader=self.dataloader,
+                        online=False,
+                        train_size=train_size,
+                        test_size=test_size
+                    ).generate_splits(
+                        config=self.config,
+                        rank=self.ddp_rank,
+                        world_size=self.ddp_world_size,
+                        data_path=self.datapath,
+                    )
             else:
-                train_dataloader, test_dataloader = SplitGenerator(
-                    use_val=False,
-                    dataloader=self.dataloader,
-                    online=False,
-                    train_size=train_size,
-                    test_size=test_size
-                ).generate_splits(
-                    config=self.config,
-                    rank=self.ddp_rank,
-                    world_size=self.ddp_world_size,
-                    data_path=self.datapath,
-                )
-        
-        optimizer = model.configure_parameters(weight_decay=0.1, lr=6e-4, device=self.device, custom_optim=self.optimizer_class)
-        if self.config.training.scheduler == "custom":
-            assert self.scheduler_class is not None, "A custom scheduler wasn't provided even though the configuration claimed it so."
-            scheduler = self.scheduler_class(optimizer)
-        else:
-            scheduler = self.config.training.scheduler(optimizer, **self.config.training.scheduler_options.__dict__)
+                val_dataloader = None
+                val_print_f = None
+                if self.dataloader.online:
+                    train_dataloader, test_dataloader = SplitGenerator(
+                        use_val=False,
+                        dataloader=self.dataloader,
+                        online=True,
+                        train_size=train_size,
+                        test_size=test_size
+                    ).generate_splits(
+                        config=self.config,
+                        rank=self.ddp_rank,
+                        world_size=self.ddp_world_size,
+                        total_tokens=self.dataloader.total_tokens
+                    )
+                else:
+                    train_dataloader, test_dataloader = SplitGenerator(
+                        use_val=False,
+                        dataloader=self.dataloader,
+                        online=False,
+                        train_size=train_size,
+                        test_size=test_size
+                    ).generate_splits(
+                        config=self.config,
+                        rank=self.ddp_rank,
+                        world_size=self.ddp_world_size,
+                        data_path=self.datapath,
+                    ) 
+            optimizer = model.configure_parameters(weight_decay=0.1, lr=6e-4, device=self.device, custom_optim=self.optimizer_class)
+            if self.config.training.scheduler == "custom":
+                assert self.scheduler_class is not None, "A custom scheduler wasn't provided even though the configuration claimed it so."
+                scheduler = self.scheduler_class(optimizer)
+            else:
+                scheduler = self.config.training.scheduler(optimizer, **self.config.training.scheduler_options.__dict__)
+
         if self.config.training.loss == "custom":
             assert self.loss_class is not None, "A custom loss wasn't provided even though the configuration claimed it so."
             loss_fn = self.loss_class()
@@ -218,17 +238,32 @@ class Worker:
         benchmark_suite.prepare()
         val_loss = None
         val_acc = None
+        seconds = 0
 
         try:
             for epoch in range(self.config.training.train_epochs):
                 last_epoch = (epoch == self.config.training.train_epochs - 1)
+
+                if self.master_process and stop_event.is_set():
+                    self.__save(
+                        model,
+                        epoch,
+                        train_dataloader,
+                        test_dataloader,
+                        val_dataloader,
+                        optimizer,
+                        scheduler,
+                        val_loss,
+                        val_acc
+                    )
+                    return
 
                 test_start = time.time()
                 if (epoch % test_rate == 0 or last_epoch):
                     # model.eval()
                     total_metrics: dict[str, torch.Tensor] = {}
                     if self.config.training.logging.metrics.seqlen_loss:
-                        ctx_sizes = torch.linspace(0, self.config.ctx_size, 8 + 1)[1:]
+                        ctx_sizes = torch.linspace(0, self.config.ctx_size, 8 + 1)[1:].to(torch.long)
                         total_seqlen_loss = {i.item(): torch.tensor(0., device=self.device) for i in ctx_sizes}
                     else:
                         ctx_sizes = None
@@ -242,7 +277,7 @@ class Worker:
                         i = 0
                         for i, data in enumerate(test_dataloader):
                             gpu_data = [v.to(self.device) if i != len(data) - 1 else v.to(self.device).contiguous() for i, v in enumerate(data)]
-                            if total_seqlen_loss and ctx_sizes:
+                            if total_seqlen_loss is not None and ctx_sizes is not None:
                                 seqlen_loss = {i.item(): torch.tensor(0., device=self.device) for i in ctx_sizes}
                             else:
                                 seqlen_loss = None
@@ -256,9 +291,9 @@ class Worker:
                                     )
                                 else:
                                     loss: torch.Tensor = loss_fn(logits.view(-1, logits.shape[-1]), gpu_data[-1].view(-1))
-                                if seqlen_loss and ctx_sizes:
+                                if seqlen_loss is not None and ctx_sizes is not None:
                                     for ctx in ctx_sizes:
-                                        seqlen_data = [v[:, -ctx:] for v in gpu_data]
+                                        seqlen_data = [v[:, -ctx.item():] for v in gpu_data]
                                         seqlen_logits = model(*seqlen_data[:-1])
                                         if self.config.use_looping:
                                             seqlen_loss[ctx.item()] = loss_fn(
@@ -270,7 +305,7 @@ class Worker:
                                             seqlen_loss[ctx.item()] = loss_fn(seqlen_logits.view(-1, logits.shape[-1]), seqlen_data[-1].view(-1)) / self.limit
 
                             loss /= self.limit
-                            if total_seqlen_loss and seqlen_loss:
+                            if total_seqlen_loss is not None and seqlen_loss is not None:
                                 total_seqlen_loss = {k: v + seqlen_loss[k] for k, v in total_seqlen_loss.items()}
                             if self.config.use_looping:
                                 acc: torch.Tensor = accuracy(logits, gpu_data[-1])
@@ -287,17 +322,28 @@ class Worker:
                         if self.master_process:
                             self.logger.log(test_print_f(loss=test_loss.item(), acc=test_acc, looping=self.config.use_looping))
 
-                    self.test_loss.append(test_loss)
-                    self.test_acc.append(test_acc)
+                    self.test_loss.append(test_loss.cpu())
+                    self.test_acc.append(test_acc.cpu())
 
                     if self.master_process:
-                        obj = {"metrics": {}}
+                        for k, v in total_metrics.items():
+                            if k not in self.metrics.keys():
+                                self.metrics[k] = [v.item()]
+                            else:
+                                self.metrics[k].append(v.item())
+
+                        obj = {"run_id": str(self.id), "epoch": epoch, "metrics": {}, "end": False}
                         obj["metrics"] = {
                             "test_loss": test_loss.item(),
                             "test_acc": [test_acc.item()] if not self.config.use_looping else test_acc.tolist(),
                         }
-                        if total_seqlen_loss:
-                            obj["metrics"].update({"test_seqlen_loss": [v.item() for v in total_seqlen_loss.values()]})
+                        if total_seqlen_loss is not None:
+                            obj["metrics"].update({"test_seqlen_loss": {k: v.item() for k, v in total_seqlen_loss.items()}})
+                            if "test_seqlen_loss" not in self.metrics.keys():
+                                self.metrics["test_seqlen_loss"] = {k: [v.item()] for k, v in total_seqlen_loss.items()}
+                            else:
+                                for k, v in total_seqlen_loss.items():
+                                    self.metrics["test_seqlen_loss"][k].append(v.item())
                         obj["metrics"].update(total_metrics)
                         pipe.send(obj)
 
@@ -309,7 +355,7 @@ class Worker:
                     assert val_print_f is not None
                     total_metrics: dict[str, torch.Tensor] = {}
                     if self.config.training.logging.metrics.seqlen_loss:
-                        ctx_sizes = torch.linspace(0, self.config.ctx_size, 8 + 1)[1:]
+                        ctx_sizes = torch.linspace(0, self.config.ctx_size, 8 + 1)[1:].to(torch.long)
                         total_seqlen_loss = {i.item(): torch.tensor(0., device=self.device) for i in ctx_sizes}
                     else:
                         ctx_sizes = None
@@ -324,7 +370,7 @@ class Worker:
                         i = 0
                         for i, data in enumerate(val_dataloader):
                             gpu_data = [v.to(self.device) if i != len(data) - 1 else v.to(self.device).contiguous() for i, v in enumerate(data)]
-                            if total_seqlen_loss and ctx_sizes:
+                            if total_seqlen_loss is not None and ctx_sizes is not None:
                                 seqlen_loss = {i.item(): torch.tensor(0., device=self.device) for i in ctx_sizes}
                             else:
                                 seqlen_loss = None
@@ -338,9 +384,9 @@ class Worker:
                                     )
                                 else:
                                     loss: torch.Tensor = loss_fn(logits.view(-1, logits.shape[-1]), gpu_data[-1].view(-1))
-                                if seqlen_loss and ctx_sizes:
+                                if seqlen_loss is not None and ctx_sizes is not None:
                                     for ctx in ctx_sizes:
-                                        seqlen_data = [v[:, -ctx:] for v in gpu_data]
+                                        seqlen_data = [v[:, -ctx.item():] for v in gpu_data]
                                         seqlen_logits = model(*seqlen_data[:-1])
                                         if self.config.use_looping:
                                             seqlen_loss[ctx.item()] = loss_fn(
@@ -352,7 +398,7 @@ class Worker:
                                             seqlen_loss[ctx.item()] = loss_fn(seqlen_logits.view(-1, logits.shape[-1]), seqlen_data[-1].view(-1)) / self.limit
 
                             loss /= self.limit
-                            if total_seqlen_loss and seqlen_loss:
+                            if total_seqlen_loss is not None and seqlen_loss is not None:
                                 total_seqlen_loss = {k: v + seqlen_loss[k] for k, v in total_seqlen_loss.items()}
                             if self.config.use_looping:
                                 acc: torch.Tensor = accuracy(logits, gpu_data[-1])
@@ -370,13 +416,24 @@ class Worker:
                             self.logger.log(val_print_f(loss=val_loss.item(), acc=val_acc, looping=self.config.use_looping))
 
                     if self.master_process:
-                        obj = {"metrics": {}}
+                        for k, v in total_metrics.items():
+                            if k not in self.metrics.keys():
+                                self.metrics[k] = [v.item()]
+                            else:
+                                self.metrics[k].append(v.item())
+                                
+                        obj = {"run_id": str(self.id), "epoch": epoch, "metrics": {}, "end": False}
                         obj["metrics"] = {
                             "val_loss": val_loss.item(),
                             "val_acc": [val_acc.item()] if not self.config.use_looping else val_acc.tolist(),
                         }
-                        if total_seqlen_loss:
-                            obj["metrics"].update({"val_seqlen_loss": [v.item() for v in total_seqlen_loss.values()]})
+                        if total_seqlen_loss is not None:
+                            obj["metrics"].update({"val_seqlen_loss": {k: v.item() for k, v in total_seqlen_loss.items()}})
+                            if "val_seqlen_loss" not in self.metrics.keys():
+                                self.metrics["val_seqlen_loss"] = {k: [v.item()] for k, v in total_seqlen_loss.items()}
+                            else:
+                                for k, v in total_seqlen_loss.items():
+                                    self.metrics["val_seqlen_loss"][k].append(v.item())
                         obj["metrics"].update(total_metrics)
                         pipe.send(obj)
                 else:
@@ -421,7 +478,7 @@ class Worker:
                     else:
                         acc: torch.Tensor = accuracy(y_preds.view(-1, y_preds.shape[-1]), gpu_data[-1].view(-1))
                     accs += acc.detach()
-                    metrics = metrics_suite(y_preds.view(-1, y_preds.shape[-1]), gpu_data[-1].view(-1), "val")
+                    metrics = metrics_suite(y_preds.view(-1, y_preds.shape[-1]), gpu_data[-1].view(-1), "train")
                     total_metrics = {k: v + metrics[k] for k, v in total_metrics.items()}
                     loss.backward()
                     total = i
@@ -439,9 +496,9 @@ class Worker:
                 mfu = model.estimate_mfu(self.config.batch_size * self.limit, train_time)
                 running_mfu = mfu if running_mfu == -1.0 else 0.9 * running_mfu + 0.1 * mfu
                 lr = scheduler.get_last_lr()[0]
-                self.loss_history.append(losses)
-                self.acc_history.append(accs)
-                self.norm_history.append(norm)
+                self.loss_history.append(losses.cpu())
+                self.acc_history.append(accs.cpu())
+                self.norm_history.append(norm.cpu())
                 
                 accs /= (total + 1)
                 total_metrics = {k: v / (total + 1) for k, v in total_metrics.items()}
@@ -461,7 +518,7 @@ class Worker:
                         time=train_time,
                         scale=t,
                         tokens=tok_per_sec,
-                        # eta=seconds,
+                        eta=seconds,
                         looping=self.config.use_looping,
                     ))
 
@@ -471,6 +528,12 @@ class Worker:
                         self.logger.log("Starting benchmark evaluation...")
                     with torch.inference_mode():
                         results = benchmark_suite.evaluate(model)
+                    for k, v in results.items():
+                        if k not in self.benchmarks.keys():
+                            self.benchmarks[k] = {"acc": [v[0]], "acc_norm": [v[1]]}
+                        else:
+                            self.benchmarks[k]["acc"].append(v[0])
+                            self.benchmarks[k]["acc_norm"].append(v[1])
                     if self.config.training.logging.verbose:
                         s = ""
                         for i, (k, v) in enumerate(results.items()):
@@ -479,7 +542,7 @@ class Worker:
                                 s += " | "
                         self.logger.log(s)
                     
-                    obj = {"benchmarks": results}
+                    obj = {"run_id": str(self.id), "epoch": epoch, "benchmarks": results, "end": False}
                     pipe.send(obj)
                 benchmark_time = time.time() - benchmark_start
 
@@ -489,13 +552,23 @@ class Worker:
 
 
                 if self.master_process:
-                    obj = {"metrics": {}}
+                    for k, v in total_metrics.items():
+                        if k not in self.metrics.keys():
+                            self.metrics[k] = [v.item()]
+                        else:
+                            self.metrics[k].append(v.item())
+
+                    obj = {"run_id": str(self.id), "epoch": epoch, "metrics": {}, "end": True}
                     obj["metrics"] = {
-                        "loss": losses.item(),
-                        "acc": [accs.item()] if not self.config.use_looping else accs.tolist(),
-                        "loop_exit_probs": (unnormalized if self.config.use_looping else None),
-                        "epoch": epoch,
+                        "train_loss": losses.item(),
+                        "train_acc": [accs.item()] if not self.config.use_looping else accs.tolist(),
                     }
+                    if self.config.use_looping and self.config.training.logging.metrics.loop_exit_probs:
+                        obj["metrics"].update({"loop_exit_probs": unnormalized.tolist()})
+                        if "loop_exit_probs" not in self.metrics.keys():
+                            self.metrics["loop_exit_probs"] = [unnormalized.cpu()]
+                        else:
+                            self.metrics["loop_exit_probs"].append(unnormalized.cpu())
                     if self.config.training.logging.metrics.lr:
                         obj["metrics"].update({"lr": lr})
                     if self.config.training.logging.metrics.norm:
@@ -511,22 +584,28 @@ class Worker:
                         obj["metrics"].update({"test_time": test_time})
                         obj["metrics"].update({"val_time": val_time})
                         obj["metrics"].update({"benchmark_time": benchmark_time})
+                        for k, v in zip(["train_time", "test_time", "val_time", "benchmark_time"], [train_time, test_time, val_time, benchmark_time]):
+                            if k not in self.metrics.keys():
+                                self.metrics[k] = [v]
+                            else:
+                                self.metrics[k].append(v)
                     obj["metrics"].update(total_metrics)
                     pipe.send(obj)
                 
-                if epoch % self.config.training.checkpoint_rate == 0 and self.master_process and not self.testing:
+                if epoch % self.config.training.checkpoint_rate == 0 and self.master_process:
                     self.__save(
                         model,
-                        epoch,
+                        epoch + 1,
                         train_dataloader,
                         test_dataloader,
                         val_dataloader,
                         optimizer,
+                        scheduler,
                         val_loss,
                         val_acc
                     )
 
-            if self.master_process and not self.testing:
+            if self.master_process:
                 self.__save(
                     model,
                     self.config.training.train_epochs,
@@ -534,6 +613,7 @@ class Worker:
                     test_dataloader,
                     val_dataloader,
                     optimizer,
+                    scheduler,
                     val_loss,
                     val_acc
                 )
@@ -548,10 +628,30 @@ class Worker:
                 self.logger.error(
                     f"Ran out of CUDA memory on model [{self.model_index + 1:>{len(str(self.model_count))}}/{self.model_count}]."
                 )
+            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "r") as f:
+                state = json.load(f)
+            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "w") as f:
+                state["state"] = {
+                    "crashed": True,
+                    "loaded": False,
+                    "stopped": False,
+                    "finished": False,
+                }
+                json.dump(state, f)
         else:
             self.logger.log(
                 f"Finished training model [{self.model_index + 1:>{len(str(self.model_count))}}/{self.model_count}]."
             )
+            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "r") as f:
+                state = json.load(f)
+            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "w") as f:
+                state["state"] = {
+                    "crashed": False,
+                    "loaded": False,
+                    "stopped": False,
+                    "finished": True,
+                }
+                json.dump(state, f)
         finally:
             if self.ddp:
                 destroy_process_group()
@@ -564,7 +664,7 @@ class Worker:
             pipe.send("end")
 
 
-    def work(self, pipe: Connection):
+    def work(self, pipe: Connection, stop_event: Event):
         if self.ddp:
             assert torch.cuda.is_available(), "Cannot run DDP on CPU"
             init_process_group(backend="nccl")
@@ -589,8 +689,29 @@ class Worker:
         
         model = self.__init_model()
         if model is None:
+            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "r") as f:
+                state = json.load(f)
+            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "w") as f:
+                state["state"] = {
+                    "crashed": True,
+                    "loaded": False,
+                    "stopped": False,
+                    "finished": False,
+                }
+                json.dump(state, f)
             pipe.send("end")
             return
+        else:
+            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "r") as f:
+                state = json.load(f)
+            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "w") as f:
+                state["state"] = {
+                    "crashed": False,
+                    "loaded": True,
+                    "stopped": False,
+                    "finished": False,
+                }
+                json.dump(state, f)
 
         assert isinstance(model.blocks, nn.ModuleList)
         self.logger.log(
@@ -600,7 +721,7 @@ class Worker:
             self.config.batch_size * self.config.ctx_size * self.ddp_world_size
         )
 
-        self.__train(pipe, model)
+        self.__train(pipe, stop_event, model)
 
     def __save(
         self,
@@ -610,11 +731,12 @@ class Worker:
         test_dataloader: BaseDataLoader,
         val_dataloader: Optional[BaseDataLoader],
         optimizer: Optimizer,
+        scheduler: LRScheduler,
         val_loss: Optional[torch.Tensor],
         val_acc: Optional[torch.Tensor],
     ):
         meta = {}
-        meta['EPOCHS_RUN'] = epoch + 1
+        meta['EPOCH'] = epoch
         if self.config.training.use_val:
             meta["LOADER"] = {
                 "train": train_dataloader.__dict__,
@@ -629,14 +751,15 @@ class Worker:
                 "test": test_dataloader.__dict__,
             }
         meta["OPTIM"] = optimizer.state_dict()
+        meta["SCHEDULER"] = scheduler.state_dict()
         meta["CONFIG"] = self.config.state_dict()
         meta["L_HISTORY"] = self.loss_history
         meta["A_HISTORY"] = self.acc_history
         meta["N_HISTORY"] = self.norm_history
         meta["TEST_LOSS"] = self.test_loss
         meta["TEST_ACC"] = self.test_acc
-        for benchmark in self.benchmarks:
-            meta[f"{benchmark}_ACC".upper()] = getattr(self, f'{benchmark}_acc')
+        meta["BENCHMARKS"] = self.benchmarks
+        meta["METRICS"] = self.metrics
         if not self.config.training.save_history:
             torch.save(model.state_dict(), os.path.join(self.savepath, 'snapshot.pth'))
         else:
@@ -644,3 +767,97 @@ class Worker:
             self.saves += 1
         torch.save(meta, os.path.join(self.savepath, 'metadata.pth'))
         self.logger.log("Saved snapshot of the model.")
+
+    def __load(
+        self,
+        pipe: Connection,
+    ):
+        state_dict = torch.load(os.path.join(self.savepath, "snapshot.pth"))
+        with torch.device("meta"):
+            model = self.__init_model()
+            if model is None:
+                pipe.send("end")
+                raise MemoryError("Couldn't reconstruct the model")
+        if "_orig_mod" in list(state_dict.keys())[0]:
+            model.load_state_dict({".".join(k.split(".")[1:]): v for k, v in state_dict.items()})
+        else:
+            model.load_state_dict(state_dict)
+        metadata = torch.load(os.path.join(self.savepath, "metadata.pth"), weights_only=False)
+        self.loss_history = metadata["L_HISTORY"]
+        self.acc_history = metadata["A_HISTORY"]
+        self.norm_history = metadata["N_HISTORY"]
+        self.test_loss = metadata["TEST_LOSS"]
+        self.test_acc = metadata["TEST_ACC"]
+        self.benchmarks = metadata["BENCHMARKS"]
+        self.metrics = metadata["METRICS"]
+        if self.config.training.use_val:
+            val_print_f = progress_factory(self.config.training.logging, split="val")
+            if self.dataloader.online:
+                train_dataloader, test_dataloader, val_dataloader = SplitGenerator(
+                    use_val=True,
+                    dataloader=self.dataloader,
+                    online=True,
+                    train_size=self.config.training.train_size,
+                    test_size=self.config.training.test_size,
+                ).generate_splits(
+                    config=self.config,
+                    rank=self.ddp_rank,
+                    world_size=self.ddp_world_size,
+                    total_tokens=self.dataloader.total_tokens
+                )
+            else:
+                train_dataloader, test_dataloader, val_dataloader = SplitGenerator(
+                    use_val=True,
+                    dataloader=self.dataloader,
+                    online=False,
+                    train_size=self.config.training.train_size,
+                    test_size=self.config.training.test_size,
+                ).generate_splits(
+                    config=self.config,
+                    rank=self.ddp_rank,
+                    world_size=self.ddp_world_size,
+                    data_path=self.datapath,
+                )
+        else:
+            val_dataloader = None
+            val_print_f = None
+            if self.dataloader.online:
+                train_dataloader, test_dataloader = SplitGenerator(
+                    use_val=False,
+                    dataloader=self.dataloader,
+                    online=True,
+                    train_size=self.config.training.train_size,
+                    test_size=self.config.training.test_size,
+                ).generate_splits(
+                    config=self.config,
+                    rank=self.ddp_rank,
+                    world_size=self.ddp_world_size,
+                    total_tokens=self.dataloader.total_tokens
+                )
+            else:
+                train_dataloader, test_dataloader = SplitGenerator(
+                    use_val=False,
+                    dataloader=self.dataloader,
+                    online=False,
+                    train_size=self.config.training.train_size,
+                    test_size=self.config.training.test_size,
+                ).generate_splits(
+                    config=self.config,
+                    rank=self.ddp_rank,
+                    world_size=self.ddp_world_size,
+                    data_path=self.datapath,
+                )
+        [setattr(train_dataloader, k, v) for k, v in metadata["LOADER"]["train"]]
+        [setattr(test_dataloader, k, v) for k, v in metadata["LOADER"]["test"]]
+        if val_dataloader is not None:
+            [setattr(val_dataloader, k, v) for k, v in metadata["LOADER"]["val"]]
+        optimizer = model.configure_parameters(weight_decay=0.1, lr=6e-4, device=self.device, custom_optim=self.optimizer_class)
+        if self.config.training.scheduler == "custom":
+            assert self.scheduler_class is not None, "A custom scheduler wasn't provided even though the configuration claimed it so."
+            scheduler = self.scheduler_class(optimizer)
+        else:
+            scheduler = self.config.training.scheduler(optimizer, **self.config.training.scheduler_options.__dict__)
+        scheduler.load_state_dict(metadata["SCHEDULER"])
+        optimizer.load_state_dict(metadata["OPTIM"])
+        epoch = metadata["EPOCHS"]
+        return model, optimizer, scheduler, train_dataloader, test_dataloader, val_dataloader, val_print_f, epoch
