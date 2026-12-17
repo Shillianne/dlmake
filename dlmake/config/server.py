@@ -7,6 +7,7 @@ params = {
     "host": (str, "127.0.0.1"),
     "port": (int, 38267),
     "vram_heartbeat": (float, 5.0),
+    "lifetime_timeout": (float, 60.0),
 }
 
 state_params = {
@@ -14,6 +15,7 @@ state_params = {
     "host": (str, "127.0.0.1"),
     "port": (int, 38267),
     "vram_heartbeat": (float, 5.0),
+    "lifetime_timeout": (float, 60.0),
 }
 
 
@@ -23,6 +25,7 @@ class ServerSettings:
     host: str
     port: int
     vram_heartbeat: float
+    lifetime_timeout: float
 
     @classmethod
     def from_dict(cls, **kwargs):

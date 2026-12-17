@@ -53,39 +53,22 @@ class PIQA(Benchmark):
                 "https://raw.githubusercontent.com/ybisk/ybisk.github.io/master/piqa/data/valid-labels.lst",
                 "https://raw.githubusercontent.com/ybisk/ybisk.github.io/master/piqa/data/valid.jsonl",
             ]
-            if int(os.environ.get("DLMAKE_TESTING", -1)) != -1:
-                with tempfile.TemporaryDirectory() as tmp_dir:
-                    for file in files[-2:]:
-                        response = requests.get(file, stream=True)
-                        response.raise_for_status()
-                        total = int(response.headers.get("Content-Length", 0))
-                        with open(os.path.join(tmp_dir, os.path.basename(file)), "wb") as f, tqdm(
-                            desc=os.path.basename(file),
-                            total=total,
-                            unit="1B",
-                            unit_scale=True,
-                            unit_divisor=1024,
-                        ) as bar:
-                            for data in response.iter_content(chunk_size=1024):
-                                size = f.write(data)
-                                bar.update(size)
-                    self.dataset = self.__load_dataset(tmp_dir)
-            else:
-                for file in files:
-                    response = requests.get(file, stream=True)
-                    response.raise_for_status()
-                    total = int(response.headers.get("Content-Length", 0))
-                    with open(os.path.join(self.savepath, os.path.basename(file)), "wb") as f, tqdm(
-                        desc=os.path.basename(file),
-                        total=total,
-                        unit="1B",
-                        unit_scale=True,
-                        unit_divisor=1024,
-                    ) as bar:
-                        for data in response.iter_content(chunk_size=1024):
-                            size = f.write(data)
-                            bar.update(size)
-                self.dataset = self.__load_dataset(self.savepath)
+            os.mkdir(self.savepath)
+            for file in files:
+                response = requests.get(file, stream=True)
+                response.raise_for_status()
+                total = int(response.headers.get("Content-Length", 0))
+                with open(os.path.join(self.savepath, os.path.basename(file)), "wb") as f, tqdm(
+                    desc=os.path.basename(file),
+                    total=total,
+                    unit="1B",
+                    unit_scale=True,
+                    unit_divisor=1024,
+                ) as bar:
+                    for data in response.iter_content(chunk_size=1024):
+                        size = f.write(data)
+                        bar.update(size)
+            self.dataset = self.__load_dataset(self.savepath)
 
     def __iter__(self):
         return self

@@ -87,6 +87,7 @@
 | calibration_error | bool | False | Whether to record model Calibration Error during training |
 | topk_accuracy | bool | False | Whether to record model top-K accuracy during training |
 | seqlen_loss | bool | False | Whether to record model's loss for different context lengths during training |
+| loop_exit_probs | bool | False | Whether to record the model's exit probabilities for each loop and token in a looping model |
 
 
 ### Benchmarks Configuration settings
@@ -139,25 +140,25 @@ Shallow MoE settings follow the same pattern as normal MoE settings since it's j
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| attention.attention_method | torch.nn.Module | MultiHeadAttention | The attention method to use in each attention layer |
-| attention.use_rope | bool | False | Whether to use Rotary Positional Embeddings (RoPE) |
-| attention.use_qknorm | bool | True | Whether to apply a normalization to the Q and K matrices in each attention layer |
-| attention.qk_norm_type | torch.nn.Module | torch.nn.RMSNorm | The type of normalization function to apply to the Q and K matrices |
-| attention.n_kv_groups | (int, None) | None | The number of K and V groups to have in Grouped Query Attention |
-| attention.q_head_dim | (int, None) | None | The number of embedding dimensions the Q matrix has in MultiHead Latent Attention |
-| attention.v_head_dim | (int, None) | None | The number of embedding dimensions the V matrix has in MultiHead Latent Attention |
-| attention.kv_lora_dim | (int, None) | None | The number of embedding dimensions of the KV low rank projection space in MultiHead Latent Attention |
-| attention.flash | bool | False | Whether to use Flash Attention in each attention layer (not supported in MultiHeadLatentAttention due to its implementation) |
-| attention.dropout | float | 0.0 | Specific dropout controller for attention layers (MultiHeadLatentAttention excluded) |
-| attention.bias | bool | True | Specific bias controller for weights in attention layers |
+| attention_method | torch.nn.Module | MultiHeadAttention | The attention method to use in each attention layer |
+| use_rope | bool | False | Whether to use Rotary Positional Embeddings (RoPE) |
+| use_qknorm | bool | True | Whether to apply a normalization to the Q and K matrices in each attention layer |
+| qk_norm_type | torch.nn.Module | torch.nn.RMSNorm | The type of normalization function to apply to the Q and K matrices |
+| n_kv_groups | (int, None) | None | The number of K and V groups to have in Grouped Query Attention |
+| q_head_dim | (int, None) | None | The number of embedding dimensions the Q matrix has in MultiHead Latent Attention |
+| v_head_dim | (int, None) | None | The number of embedding dimensions the V matrix has in MultiHead Latent Attention |
+| kv_lora_dim | (int, None) | None | The number of embedding dimensions of the KV low rank projection space in MultiHead Latent Attention |
+| flash | bool | False | Whether to use Flash Attention in each attention layer (not supported in MultiHeadLatentAttention due to its implementation) |
+| dropout | float | 0.0 | Specific dropout controller for attention layers (MultiHeadLatentAttention excluded) |
+| bias | bool | True | Specific bias controller for weights in attention layers |
 
 
 ## Looping Configuration settings
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| looping.n_max_loops | int | 1 | Maximum number of loops that can be performed |
-| looping.looping_behaviour | Literal(full, end) | full | The behavior of the loops. Can loop all layers (full) or all except the first one (end) |
+| n_max_loops | int | 1 | Maximum number of loops that can be performed |
+| looping_behaviour | Literal(full, end) | full | The behavior of the loops. Can loop all layers (full) or all except the first one (end) |
 
 
 ### Q Configuration settings

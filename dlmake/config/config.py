@@ -7,6 +7,7 @@ from importlib import import_module
 from dataclasses import dataclass
 from yaml import load, Loader
 import torch.nn as nn
+import warnings
 import torch
 import copy
 import json
@@ -137,8 +138,9 @@ class Config:
             else:
                 values[param] = params[param].from_dict()
 
-        cls.check(values)
-        return cls(**values)
+        obj = cls(**values)
+        cls.check(obj)
+        return obj
 
     def state_dict(self):
         d = self.__dict__
@@ -159,7 +161,9 @@ class Config:
         return cls(**d)
 
     @staticmethod
-    def check(values: dict):
-        assert values["max_ctx_size"] >= values["ctx_size"], "Maximum ctx size has to be at least equal to the ctx size"
-        assert values["max_batch_size"] >= values["batch_size"], "Maximum batch size has to be at least equal to the batch size"
-        assert values["prenorm"] or values["postnorm"], "At least one of prenorm or postnorm have to be true"
+    def check(obj: "Config"):
+        assert obj.max_ctx_size >= obj.ctx_size, "Maximum ctx size has to be at least equal to the ctx size"
+        assert obj.max_batch_size >= obj.batch_size, "Maximum batch size has to be at least equal to the batch size"
+        assert obj.prenorm or obj.postnorm, "At least one of prenorm or postnorm have to be true"
+        if not obj.use_looping and obj.training.logging.metrics.loop_exit_probs:
+            warnings.warn("Metric 'loop_exit_probs' is set to being recorded but the model trained isn't a looping one. Metric will be ignored.")

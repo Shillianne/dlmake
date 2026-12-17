@@ -210,35 +210,22 @@ class SplitGenerator(Generic[Val, Online]):
         if not self.online and data_path is None:
             raise ValueError(f"An offline dataset requires a path to the data")
 
-        self.testing = int(os.environ.get("DLMAKE_TESTING", -1)) != -1
-        if not self.testing:
-            if not self.online:
-                assert data_path is not None
-                with open(os.path.join(data_path, "metadata.pkl"), "rb") as pf:
-                    metadata = pickle.load(pf)
-                self.total_tokens = metadata["total_tokens"]
-            else:
-                assert total_tokens > 0, "Cannot build a dataset without any tokens"
-                self.total_tokens = total_tokens
+        if not self.online:
+            assert data_path is not None
+            with open(os.path.join(data_path, "metadata.pkl"), "rb") as pf:
+                metadata = pickle.load(pf)
+            self.total_tokens = metadata["total_tokens"]
         else:
-            self.total_tokens = None
+            assert total_tokens > 0, "Cannot build a dataset without any tokens"
+            self.total_tokens = total_tokens
 
         if self.use_val:
-            if not self.testing:
-                assert self.total_tokens is not None
-                min_train_idx = 0
-                max_train_idx = int(self.total_tokens * self.train_size)
-                min_test_idx = max_train_idx
-                max_test_idx = int(self.total_tokens * (self.train_size + self.test_size))
-                min_val_idx = max_test_idx
-                max_val_idx = self.total_tokens
-            else:
-                min_train_idx = 0
-                max_train_idx = 0
-                min_test_idx = 0
-                max_test_idx = 0
-                min_val_idx = 0
-                max_val_idx = 0
+            min_train_idx = 0
+            max_train_idx = int(self.total_tokens * self.train_size)
+            min_test_idx = max_train_idx
+            max_test_idx = int(self.total_tokens * (self.train_size + self.test_size))
+            min_val_idx = max_test_idx
+            max_val_idx = self.total_tokens
             
             return (
                 self.dataloader(
@@ -267,17 +254,10 @@ class SplitGenerator(Generic[Val, Online]):
                 ),
             )
         else:
-            if not self.testing:
-                assert self.total_tokens is not None
-                min_train_idx = 0
-                max_train_idx = int(self.total_tokens * self.train_size)
-                min_test_idx = max_train_idx
-                max_test_idx = self.total_tokens
-            else:
-                min_train_idx = 0
-                max_train_idx = 0
-                min_test_idx = 0
-                max_test_idx = 0
+            min_train_idx = 0
+            max_train_idx = int(self.total_tokens * self.train_size)
+            min_test_idx = max_train_idx
+            max_test_idx = self.total_tokens
 
             return (
                 self.dataloader(
