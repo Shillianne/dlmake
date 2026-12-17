@@ -1,3 +1,5 @@
+from torch._dynamo.utils import enum_repr
+
 from dlmake import Transformer, Config, BaseDataLoader, SplitGenerator, Benchmark
 from torch.distributed import init_process_group, destroy_process_group
 from torch.nn.parallel import DistributedDataParallel as DDP
@@ -293,7 +295,7 @@ class Worker:
                                     loss: torch.Tensor = loss_fn(logits.view(-1, logits.shape[-1]), gpu_data[-1].view(-1))
                                 if seqlen_loss is not None and ctx_sizes is not None:
                                     for ctx in ctx_sizes:
-                                        seqlen_data = [v[:, -ctx.item():] for v in gpu_data]
+                                        seqlen_data = [v[:, -ctx.item():].contiguous() for v in gpu_data]
                                         seqlen_logits = model(*seqlen_data[:-1])
                                         if self.config.use_looping:
                                             seqlen_loss[ctx.item()] = loss_fn(
@@ -313,7 +315,13 @@ class Worker:
                                 acc: torch.Tensor = accuracy(logits.view(-1, logits.shape[-1]), gpu_data[-1].view(-1))
                             test_loss += loss.detach()
                             test_acc += acc.detach()
-                            metrics = metrics_suite(logits.view(-1, logits.shape[-1]),  gpu_data[-1].view(-1), "test")
+                            if self.config.use_looping:
+                                metrics = {}
+                                for i, logit in enumerate(logits):
+                                    metric = metrics_suite(logit.view(-1, logit.shape[-1]), gpu_data[-1].view(-1), "test")
+                                    metrics.update({"_".join(["test", f"loop{i}", k.split("_")[-1]]): v for k, v in metric.items()})
+                            else:
+                                metrics = metrics_suite(logits.view(-1, logits.shape[-1]),  gpu_data[-1].view(-1), "test")
                             total_metrics = {k: v + metrics[k] for k, v in total_metrics.items()}
                         test_acc /= (i + 1)
                         total_metrics = {k: v / (i + 1) for k, v in total_metrics.items()}
@@ -386,7 +394,7 @@ class Worker:
                                     loss: torch.Tensor = loss_fn(logits.view(-1, logits.shape[-1]), gpu_data[-1].view(-1))
                                 if seqlen_loss is not None and ctx_sizes is not None:
                                     for ctx in ctx_sizes:
-                                        seqlen_data = [v[:, -ctx.item():] for v in gpu_data]
+                                        seqlen_data = [v[:, -ctx.item():].contiguous() for v in gpu_data]
                                         seqlen_logits = model(*seqlen_data[:-1])
                                         if self.config.use_looping:
                                             seqlen_loss[ctx.item()] = loss_fn(
@@ -406,7 +414,13 @@ class Worker:
                                 acc: torch.Tensor = accuracy(logits.view(-1, logits.shape[-1]), gpu_data[-1].view(-1))
                             val_loss += loss.detach()
                             val_acc += acc.detach()
-                            metrics = metrics_suite(logits.view(-1, logits.shape[-1]), gpu_data[-1].view(-1), "val")
+                            if self.config.use_looping:
+                                metrics = {}
+                                for i, logit in enumerate(logits):
+                                    metric = metrics_suite(logit.view(-1, logit.shape[-1]), gpu_data[-1].view(-1), "val")
+                                    metrics.update({"_".join(["val", f"loop{i}", k.split("_")[-1]]): v for k, v in metric.items()})
+                            else:
+                                metrics = metrics_suite(logits.view(-1, logits.shape[-1]),  gpu_data[-1].view(-1), "val")
                             total_metrics = {k: v + metrics[k] for k, v in total_metrics.items()}
                         val_acc /= (i + 1)
                         total_metrics = {k: v / (i + 1) for k, v in total_metrics.items()}
@@ -478,7 +492,13 @@ class Worker:
                     else:
                         acc: torch.Tensor = accuracy(y_preds.view(-1, y_preds.shape[-1]), gpu_data[-1].view(-1))
                     accs += acc.detach()
-                    metrics = metrics_suite(y_preds.view(-1, y_preds.shape[-1]), gpu_data[-1].view(-1), "train")
+                    if self.config.use_looping:
+                        metrics = {}
+                        for i, pred in enumerate(y_preds):
+                            metric = metrics_suite(pred.view(-1, pred.shape[-1]), gpu_data[-1].view(-1), "train")
+                            metrics.update({"_".join(["train", f"loop{i}", k.split("_")[-1]]): v for k, v in metric.items()})
+                    else:
+                        metrics = metrics_suite(y_preds.view(-1, y_preds.shape[-1]),  gpu_data[-1].view(-1), "train")
                     total_metrics = {k: v + metrics[k] for k, v in total_metrics.items()}
                     loss.backward()
                     total = i

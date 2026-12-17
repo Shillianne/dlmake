@@ -181,7 +181,7 @@ class ARCChallenge(Benchmark):
                 if not self.config.use_looping:
                     losses = loss_fn(logits.view(-1, logits.size(-1)), tokens.view(-1))
                 else:
-                    losses = loss_fn(logits, tokens, model.unnormalized)
+                    losses = loss_fn(logits, tokens, model.unnormalized[..., 1:, :])  # type: ignore
                 losses = losses.view(choices, -1)
             # now get the average loss just for the completion region (where mask == 1), in each row
             mask = (mask[..., 1:]).contiguous() # we must shift mask, so we start at the last prompt token

@@ -44,6 +44,7 @@ training:
       - time
       - tok
       - eta
+      - perplexity
     benchmarks:
       - hellaswag
       - mmlu
