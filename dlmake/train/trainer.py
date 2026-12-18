@@ -157,8 +157,6 @@ class Trainer:
             self.gpu_mib = int(subprocess.check_output(["tail", "-n", "1"], stdin=p3.stdout).decode().strip())
             self.gpu_name = ""
 
-        self.config_hash = hash(to_hashable(config.state_dict()))
-
 
     def train(self):
         save_name = f"{self.name}"
@@ -169,20 +167,15 @@ class Trainer:
             os.mkdir(os.path.join(home, ".dlmake"))
             os.mkdir(os.path.join(home, ".dlmake", "runs"))
 
-        h_bytes = self.config_hash.to_bytes(max(1, (self.config_hash.bit_length() + 8) // 8), byteorder="big", signed=True)
-        digest = hashlib.sha256(h_bytes).digest()[:16]
-        h = uuid.UUID(bytes=digest)
+        serialized = json.dumps(to_hashable(self.config.state_dict())).encode("utf-8")
+        h = hashlib.sha256(serialized).hexdigest()
 
         initial_config = {
-            "run_id": str(h),
+            "run_id": h,
             "created": datetime.now().timestamp(),
             "gpu_name": self.gpu_name,
-            "state": {
-                "crashed": False,
-                "stopped": False,
-                "loaded": False,
-                "finished": False
-            }
+            "total_epochs": self.config.training.train_epochs,
+            "state": "queued",
         }
 
         if os.path.exists(os.path.join(home, ".dlmake", "runs", str(h))):

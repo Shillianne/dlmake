@@ -1,4 +1,5 @@
 from dlmake import OnlineDataLoader, Trainer, BaseTransformer, Config
+from dlmake.train.utils import to_hashable
 from consumer import Consumer
 import multiprocessing as mp
 from typing import Literal
@@ -6,8 +7,8 @@ import requests
 import unittest
 import hashlib
 import torch
+import json
 import time
-import uuid
 
 
 class MockDataloader(OnlineDataLoader):
@@ -111,9 +112,8 @@ class TrainingTest(unittest.TestCase):
             device=("cuda" if torch.cuda.is_available() else "cpu"),
         )
         config = Config.from_yaml("tests/configs/training_no_looping_server.yaml")
-        h_bytes = trainer.config_hash.to_bytes(max(1, (trainer.config_hash.bit_length() + 8) // 8), byteorder="big", signed=True)
-        digest = hashlib.sha256(h_bytes).digest()[:16]
-        h = uuid.UUID(bytes=digest)
+        serialized = json.dumps(to_hashable(config.state_dict())).encode("utf-8")
+        h = hashlib.sha256(serialized).hexdigest()
 
         ctx = mp.get_context("spawn")
         process = ctx.Process(target=trainer.train)

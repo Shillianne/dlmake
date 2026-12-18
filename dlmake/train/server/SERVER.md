@@ -30,6 +30,8 @@ Returns a json with the following information:
 {
     "run_id": str,
     "created": float,
+    "gpu_name": str,
+    "total_epochs": int,
     "state"": {
         "crashed": bool,
         "stopped": bool,

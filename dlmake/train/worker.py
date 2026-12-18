@@ -1,5 +1,3 @@
-from torch._dynamo.utils import enum_repr
-
 from dlmake import Transformer, Config, BaseDataLoader, SplitGenerator, Benchmark
 from torch.distributed import init_process_group, destroy_process_group
 from torch.nn.parallel import DistributedDataParallel as DDP
@@ -16,7 +14,6 @@ import torch.nn as nn
 import torch
 import json
 import time
-import uuid
 import os
 import re
 
@@ -33,7 +30,7 @@ class Worker:
         model_count: int,
         device: str,
         logger: Logger,
-        id: uuid.UUID,
+        id: str,
         retrain: bool = False,
         resume: bool = False,
         **kwargs
@@ -247,6 +244,7 @@ class Worker:
                 last_epoch = (epoch == self.config.training.train_epochs - 1)
 
                 if self.master_process and stop_event.is_set():
+                    self._change_state("stopped")
                     self.__save(
                         model,
                         epoch,
@@ -340,7 +338,7 @@ class Worker:
                             else:
                                 self.metrics[k].append(v.item())
 
-                        obj = {"run_id": str(self.id), "epoch": epoch, "metrics": {}, "end": False}
+                        obj = {"run_id": self.id, "epoch": epoch, "metrics": {}, "end": False}
                         obj["metrics"] = {
                             "test_loss": test_loss.item(),
                             "test_acc": [test_acc.item()] if not self.config.use_looping else test_acc.tolist(),
@@ -436,7 +434,7 @@ class Worker:
                             else:
                                 self.metrics[k].append(v.item())
                                 
-                        obj = {"run_id": str(self.id), "epoch": epoch, "metrics": {}, "end": False}
+                        obj = {"run_id": self.id, "epoch": epoch, "metrics": {}, "end": False}
                         obj["metrics"] = {
                             "val_loss": val_loss.item(),
                             "val_acc": [val_acc.item()] if not self.config.use_looping else val_acc.tolist(),
@@ -562,7 +560,7 @@ class Worker:
                                 s += " | "
                         self.logger.log(s)
                     
-                    obj = {"run_id": str(self.id), "epoch": epoch, "benchmarks": results, "end": False}
+                    obj = {"run_id": self.id, "epoch": epoch, "benchmarks": results, "end": False}
                     pipe.send(obj)
                 benchmark_time = time.time() - benchmark_start
 
@@ -578,7 +576,7 @@ class Worker:
                         else:
                             self.metrics[k].append(v.item())
 
-                    obj = {"run_id": str(self.id), "epoch": epoch, "metrics": {}, "end": True}
+                    obj = {"run_id": self.id, "epoch": epoch, "metrics": {}, "end": True}
                     obj["metrics"] = {
                         "train_loss": losses.item(),
                         "train_acc": [accs.item()] if not self.config.use_looping else accs.tolist(),
@@ -648,30 +646,12 @@ class Worker:
                 self.logger.error(
                     f"Ran out of CUDA memory on model [{self.model_index + 1:>{len(str(self.model_count))}}/{self.model_count}]."
                 )
-            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "r") as f:
-                state = json.load(f)
-            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "w") as f:
-                state["state"] = {
-                    "crashed": True,
-                    "loaded": False,
-                    "stopped": False,
-                    "finished": False,
-                }
-                json.dump(state, f)
+            self._change_state("failed")
         else:
             self.logger.log(
                 f"Finished training model [{self.model_index + 1:>{len(str(self.model_count))}}/{self.model_count}]."
             )
-            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "r") as f:
-                state = json.load(f)
-            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "w") as f:
-                state["state"] = {
-                    "crashed": False,
-                    "loaded": False,
-                    "stopped": False,
-                    "finished": True,
-                }
-                json.dump(state, f)
+            self._change_state("finished")
         finally:
             if self.ddp:
                 destroy_process_group()
@@ -707,31 +687,14 @@ class Worker:
                 self.device = "cpu"
         self.logger.log(f"Running on device: {self.device}")
         
+        self._change_state("initializing")
         model = self.__init_model()
         if model is None:
-            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "r") as f:
-                state = json.load(f)
-            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "w") as f:
-                state["state"] = {
-                    "crashed": True,
-                    "loaded": False,
-                    "stopped": False,
-                    "finished": False,
-                }
-                json.dump(state, f)
+            self._change_state("failed")
             pipe.send("end")
             return
         else:
-            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "r") as f:
-                state = json.load(f)
-            with open(os.path.join(os.path.expanduser("~"), ".dlmake", "runs", str(self.id), "state.json"), "w") as f:
-                state["state"] = {
-                    "crashed": False,
-                    "loaded": True,
-                    "stopped": False,
-                    "finished": False,
-                }
-                json.dump(state, f)
+            self._change_state("running")
 
         assert isinstance(model.blocks, nn.ModuleList)
         self.logger.log(
@@ -783,6 +746,8 @@ class Worker:
         if not self.config.training.save_history:
             torch.save(model.state_dict(), os.path.join(self.savepath, 'snapshot.pth'))
         else:
+            if not os.path.exists(os.path.join(self.savepath, "history")):
+                os.mkdir(os.path.join(self.savepath, "history"))
             torch.save(model.state_dict(), os.path.join(self.savepath, "history", f"snapshot_{self.saves:>03}.pth"))
             self.saves += 1
         torch.save(meta, os.path.join(self.savepath, 'metadata.pth'))
@@ -792,7 +757,12 @@ class Worker:
         self,
         pipe: Connection,
     ):
-        state_dict = torch.load(os.path.join(self.savepath, "snapshot.pth"))
+        if os.path.exists(os.path.join(self.savepath, "history")):
+            snapshots = os.listdir(os.path.join(self.savepath, "history"))
+            snapshots = sorted(snapshots, key=lambda x: int(x.split(".")[0].split("_")[1]))
+            state_dict = torch.load(os.path.join(self.savepath, "history", snapshots[-1]))
+        else:
+            state_dict = torch.load(os.path.join(self.savepath, "snapshot.pth"))
         with torch.device("meta"):
             model = self.__init_model()
             if model is None:
@@ -881,3 +851,11 @@ class Worker:
         optimizer.load_state_dict(metadata["OPTIM"])
         epoch = metadata["EPOCHS"]
         return model, optimizer, scheduler, train_dataloader, test_dataloader, val_dataloader, val_print_f, epoch
+
+    def _change_state(self, value: str):
+        home = os.path.expanduser("~")
+        with open(os.path.join(home, ".dlmake", "runs", self.id, "state.json"), "r") as f:
+            state = json.load(f)
+        state["state"] = value
+        with open(os.path.join(home, ".dlmake", "runs", self.id, "state.json"), "w") as f:
+            json.dump(state, f)

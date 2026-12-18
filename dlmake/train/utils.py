@@ -6,6 +6,7 @@ from datetime import timedelta
 from torch.types import Number
 from typing import cast
 import inspect
+import pickle
 import torch
 import os
 import re
@@ -287,5 +288,13 @@ class Logger:
 
 
 def to_hashable(config: dict):
-    t = [to_hashable(v) if isinstance(v, dict) else (k, v) for k, v in config.items()]
-    return tuple(t)
+    state_dict = {}
+    for k, v in config.items():
+        if isinstance(v, dict):
+            state_dict[k] = to_hashable(v)
+        elif isinstance(v, type) or isinstance(v, torch.dtype):
+            state_dict[k] = pickle.dumps(v).hex()
+        else:
+            state_dict[k] = v
+    return state_dict
+
